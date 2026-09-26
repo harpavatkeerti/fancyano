@@ -13,6 +13,19 @@ class AvailabilityService {
    * @returns {Promise<Object>} - Availability status and conflicts
    */
   async checkProductAvailability(productId, dateFrom, dateTo, size = null) {
+    // Guard: reject if the product is archived
+    const productCheck = await pool.query(
+      'SELECT status FROM products WHERE id = $1',
+      [productId]
+    );
+    if (productCheck.rows.length > 0 && productCheck.rows[0].status === 'archived') {
+      return {
+        available: false,
+        conflicts: [],
+        message: 'This product is archived and not available for booking'
+      };
+    }
+
     // Query bookings for this product that overlap with the requested dates
     // Only check booking_products status - exclude cancelled, completed, and exchanged products
     const query = `

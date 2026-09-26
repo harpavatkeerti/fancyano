@@ -55,6 +55,26 @@ describe('Availability Routes', () => {
       expect(response.body.available).toBe(true);
     });
 
+    it('should return unavailable for archived products', async () => {
+      // Archive the product
+      await pool.query(`UPDATE products SET status = 'archived' WHERE id = $1`, [testProductId]);
+
+      const response = await request(app)
+        .post('/availability/check')
+        .send({
+          product_id: testProductId,
+          date_from: '2024-05-01',
+          date_to: '2024-05-05'
+        });
+
+      expect(response.status).toBe(200);
+      expect(response.body.available).toBe(false);
+      expect(response.body.message).toContain('archived');
+
+      // Restore for subsequent tests
+      await pool.query(`UPDATE products SET status = 'available' WHERE id = $1`, [testProductId]);
+    });
+
     it('should return 400 when required fields are missing', async () => {
       const response = await request(app)
         .post('/availability/check')

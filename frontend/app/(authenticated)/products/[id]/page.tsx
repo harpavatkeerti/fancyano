@@ -448,6 +448,14 @@ export default function ProductDetailPage() {
             Code: {product.code}
             {selectedSize && <span className="ml-2">· Size: {selectedSize}</span>}
           </p>
+          {(product as any).status === 'archived' && (
+            <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg flex items-center gap-2">
+              <svg className="w-5 h-5 text-red-600 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+              </svg>
+              <span className="text-sm font-medium text-red-700">This product is archived and not available for booking</span>
+            </div>
+          )}
           <p className="text-2xl font-bold text-gray-900 mb-1">
             {(() => {
               const rentsBySize = (product as any).rents_by_size || {};
@@ -559,7 +567,8 @@ export default function ProductDetailPage() {
           {(() => {
             const hasSizes = product.available_sizes && product.available_sizes.length > 0;
             const needsSize = hasSizes && !selectedSize;
-            const isDisabled = !isAvailable || !dateFrom || !dateTo || needsSize || isSubmitting;
+            const isArchived = (product as any).status === 'archived';
+            const isDisabled = isArchived || !isAvailable || !dateFrom || !dateTo || needsSize || isSubmitting;
             return (
               <div className="flex gap-4">
                 <button
