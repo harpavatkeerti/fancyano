@@ -9,6 +9,7 @@ describe('ReportExportService', () => {
       expect(reportExportService.isSupported('expenses')).toBe(true);
       expect(reportExportService.isSupported('purchases')).toBe(true);
       expect(reportExportService.isSupported('pnl')).toBe(true);
+      expect(reportExportService.isSupported('booking-details')).toBe(true);
     });
 
     test('should return false for unknown modules', () => {
@@ -22,6 +23,10 @@ describe('ReportExportService', () => {
       expect(reportExportService.getModuleTitle('ledger')).toBeTruthy();
       expect(typeof reportExportService.getModuleTitle('ledger')).toBe('string');
       expect(reportExportService.getModuleTitle('ledger').length).toBeGreaterThan(0);
+    });
+
+    test('should return Booking Details title', () => {
+      expect(reportExportService.getModuleTitle('booking-details')).toBe('Booking Details');
     });
 
     test('should return module name for unknown modules', () => {
@@ -78,6 +83,57 @@ describe('ReportExportService', () => {
 
       const csv = reportExportService.generateCsv('purchases', data);
       expect(csv).toContain('Test Vendor');
+    });
+
+    test('should generate CSV for booking-details data', () => {
+      const data = [{
+        booking_product_id: 1,
+        booking_id: 100,
+        pickup_date: '2025-09-25',
+        drop_date: '2025-09-28',
+        product_name: 'Red Sherwani',
+        product_code: 'SH-001',
+        size: '40',
+        customer_name: 'Rahul Sharma',
+        customer_phone: '9876543210',
+        customer_alternate_phone: '9123456789',
+        transport_opted: true,
+        transport_details: { transporter_name: 'Sharma Travels', bus_no: 'MH-01-1234', destination: 'Mumbai', destination_phone: '9111222333' },
+        measurements: { chest: '40', waist: '34', shoulder: '18' },
+      }];
+
+      const csv = reportExportService.generateCsv('booking-details', data);
+      expect(csv).toContain('Red Sherwani');
+      expect(csv).toContain('Rahul Sharma');
+      expect(csv).toContain('9876543210');
+      expect(csv).toContain('Yes');
+      expect(csv).toContain('Sharma Travels');
+      expect(csv).toContain('Chest: 40');
+      // Should have header + 1 data row
+      const lines = csv.trim().split('\n');
+      expect(lines.length).toBe(2);
+    });
+
+    test('should handle booking-details with no transport and no measurements', () => {
+      const data = [{
+        booking_product_id: 2,
+        booking_id: 101,
+        pickup_date: '2025-10-01',
+        drop_date: '2025-10-05',
+        product_name: 'Blue Pagdi',
+        product_code: 'PG-002',
+        size: null,
+        customer_name: 'Priya Patel',
+        customer_phone: '8765432109',
+        customer_alternate_phone: null,
+        transport_opted: false,
+        transport_details: null,
+        measurements: null,
+      }];
+
+      const csv = reportExportService.generateCsv('booking-details', data);
+      expect(csv).toContain('Blue Pagdi');
+      expect(csv).toContain('No');
     });
   });
 });

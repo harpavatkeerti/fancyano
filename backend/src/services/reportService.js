@@ -618,6 +618,36 @@ class ReportService {
     return result.rows;
   }
 
+  /**
+   * Get outstanding (unreturned) security deposits at the booking level.
+   * Uses product_charges as the source of truth: a product has outstanding security
+   * when its security charge has paid_amount > 0 and security_settled is FALSE.
+   * @returns {Promise<Array>} - { booking_id, customer_name, customer_phone, booking_status, held }
+   */
+  async getSecurityDepositOutstanding() {
+    const query = `
+      SELECT
+        bp.booking_id,
+        u.name  AS customer_name,
+        u.phone AS customer_phone,
+        b.status AS booking_status,
+        SUM(pc.paid_amount)::int AS held
+      FROM product_charges pc
+      JOIN booking_products bp ON pc.booking_product_id = bp.id
+      JOIN bookings b ON bp.booking_id = b.id
+      LEFT JOIN users u ON b.user_id = u.id
+      WHERE pc.charge_type = 'security'
+        AND pc.paid_amount > 0
+        AND bp.status NOT IN ('exchanged', 'cancelled', 'discarded')
+        AND bp.security_settled = FALSE
+      GROUP BY bp.booking_id, u.name, u.phone, b.status
+      ORDER BY bp.booking_id
+    `;
+
+    const result = await pool.query(query);
+    return result.rows;
+  }
+
   // ──────────────────────────────────────────────────────────────────────────
   // MODULE 11: Customer Report
   // ──────────────────────────────────────────────────────────────────────────
@@ -798,22 +828,29 @@ class ReportService {
    * @param {Object} filters - { start_date, end_date }
    */
   async getProfitAndLoss({ start_date, end_date } = {}) {
-    const dateFilter = (alias, dateCol) => {
+    const dateFilter = (alias, dateCol, isTimestamp = false) => {
       const conditions = [];
       const params = [];
-      if (start_date) { params.push(start_date); conditions.push(`${alias}.${dateCol} >= $${params.length}`); }
-      if (end_date) { params.push(end_date); conditions.push(`${alias}.${dateCol} <= $${params.length}`); }
+      if (start_date) { params.push(start_date); conditions.push(`${alias}.${dateCol} >= $${params.length}::date`); }
+      if (end_date) {
+        params.push(end_date);
+        if (isTimestamp) {
+          conditions.push(`${alias}.${dateCol} < ($${params.length}::date + interval '1 day')`);
+        } else {
+          conditions.push(`${alias}.${dateCol} <= $${params.length}::date`);
+        }
+      }
       return { conditions, params };
     };
 
     // Revenue: payments received (type='payment')
-    const revFilter = dateFilter('pt', 'transaction_date');
+    const revFilter = dateFilter('pt', 'transaction_date', true);
     let revQuery = `SELECT COALESCE(SUM(pt.amount), 0)::int as total FROM payment_transactions pt WHERE pt.type = 'payment'`;
     if (revFilter.conditions.length) revQuery += ' AND ' + revFilter.conditions.join(' AND ');
     const revResult = await pool.query(revQuery, revFilter.params);
 
     // Refunds: money returned (type='refund')
-    const refFilter = dateFilter('pt', 'transaction_date');
+    const refFilter = dateFilter('pt', 'transaction_date', true);
     let refQuery = `SELECT COALESCE(SUM(pt.amount), 0)::int as total FROM payment_transactions pt WHERE pt.type = 'refund'`;
     if (refFilter.conditions.length) refQuery += ' AND ' + refFilter.conditions.join(' AND ');
     const refResult = await pool.query(refQuery, refFilter.params);
@@ -869,7 +906,7 @@ class ReportService {
                COALESCE(SUM(CASE WHEN type = 'payment' THEN amount ELSE 0 END), 0)::int as income,
                COALESCE(SUM(CASE WHEN type = 'refund' THEN amount ELSE 0 END), 0)::int as refunds
         FROM payment_transactions
-        WHERE transaction_date >= '${fyStart}' AND transaction_date <= '${fyEnd}'
+        WHERE transaction_date >= '${fyStart}'::date AND transaction_date < ('${fyEnd}'::date + interval '1 day')
         GROUP BY month
       ),
       exp AS (
@@ -905,6 +942,70 @@ class ReportService {
     `;
 
     const result = await pool.query(query);
+    return result.rows;
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // MODULE 14: Booking Details (per-product report)
+  // ──────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Get per-product booking details filtered by pickup date range.
+   * Each row = one booking_product with customer info, transport, and measurements.
+   * Sorted by pickup date ascending, then drop date, then booking id.
+   * Cancelled/discarded products are excluded.
+   *
+   * @param {Object} filters - { pickup_from, pickup_to }
+   * @returns {Promise<Array>} - Per-product rows
+   */
+  async getBookingDetails({ pickup_from, pickup_to } = {}) {
+    let query = `
+      SELECT
+        bp.id AS booking_product_id,
+        bp.booking_id,
+        bp.booked_from AS pickup_date,
+        bp.booked_to AS drop_date,
+        bp.status AS product_status,
+        bp.size,
+        bp.measurements,
+        bp.special_requirements,
+        p.name AS product_name,
+        p.code AS product_code,
+        u.name AS customer_name,
+        u.phone AS customer_phone,
+        u.alternate_phone AS customer_alternate_phone,
+        CASE WHEN bp.transporter_id IS NOT NULL OR bp.transport_details IS NOT NULL
+             THEN true ELSE false END AS transport_opted,
+        CASE WHEN bp.transporter_id IS NOT NULL
+             THEN jsonb_build_object(
+               'transporter_id', bp.transporter_id,
+               'transporter_name', tr.name,
+               'phone', tr.phone,
+               'bus_no', tr.bus_no
+             ) || COALESCE(bp.transport_details, '{}'::jsonb)
+             ELSE bp.transport_details
+        END AS transport_details
+      FROM booking_products bp
+      JOIN bookings b ON bp.booking_id = b.id
+      JOIN users u ON b.user_id = u.id
+      JOIN products p ON bp.product_id = p.id
+      LEFT JOIN transporters tr ON bp.transporter_id = tr.id
+      WHERE bp.status NOT IN ('cancelled', 'discarded')
+    `;
+    const params = [];
+
+    if (pickup_from) {
+      params.push(pickup_from);
+      query += ` AND bp.booked_from >= $${params.length}::date`;
+    }
+    if (pickup_to) {
+      params.push(pickup_to);
+      query += ` AND bp.booked_from <= $${params.length}::date`;
+    }
+
+    query += ` ORDER BY bp.booked_from ASC, bp.booked_to ASC, bp.booking_id ASC`;
+
+    const result = await pool.query(query, params);
     return result.rows;
   }
 }

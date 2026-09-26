@@ -268,6 +268,31 @@ describe('ReportService', () => {
     });
   });
 
+  describe('getSecurityDepositOutstanding', () => {
+    test('should return an array', async () => {
+      const data = await reportService.getSecurityDepositOutstanding();
+      expect(Array.isArray(data)).toBe(true);
+    });
+
+    test('should have expected properties when data exists', async () => {
+      const data = await reportService.getSecurityDepositOutstanding();
+      if (data.length > 0) {
+        expect(data[0]).toHaveProperty('booking_id');
+        expect(data[0]).toHaveProperty('customer_name');
+        expect(data[0]).toHaveProperty('customer_phone');
+        expect(data[0]).toHaveProperty('booking_status');
+        expect(data[0]).toHaveProperty('held');
+      }
+    });
+
+    test('should only return rows with held > 0', async () => {
+      const data = await reportService.getSecurityDepositOutstanding();
+      for (const row of data) {
+        expect(row.held).toBeGreaterThan(0);
+      }
+    });
+  });
+
   describe('getCustomerReport', () => {
     test('should return customer report', async () => {
       const data = await reportService.getCustomerReport({});
@@ -315,6 +340,43 @@ describe('ReportService', () => {
         expect(data[0]).toHaveProperty('product_name');
         expect(data[0]).toHaveProperty('times_rented');
         expect(data[0]).toHaveProperty('total_rent_collected');
+      }
+    });
+  });
+
+  describe('getBookingDetails', () => {
+    test('should return an array', async () => {
+      const data = await reportService.getBookingDetails({});
+      expect(Array.isArray(data)).toBe(true);
+    });
+
+    test('should have expected properties when data exists', async () => {
+      const data = await reportService.getBookingDetails({});
+      if (data.length > 0) {
+        expect(data[0]).toHaveProperty('booking_product_id');
+        expect(data[0]).toHaveProperty('booking_id');
+        expect(data[0]).toHaveProperty('pickup_date');
+        expect(data[0]).toHaveProperty('drop_date');
+        expect(data[0]).toHaveProperty('product_status');
+        expect(data[0]).toHaveProperty('product_name');
+        expect(data[0]).toHaveProperty('customer_name');
+        expect(data[0]).toHaveProperty('customer_phone');
+        expect(data[0]).toHaveProperty('transport_opted');
+      }
+    });
+
+    test('should exclude cancelled and discarded products', async () => {
+      const data = await reportService.getBookingDetails({});
+      for (const row of data) {
+        expect(['cancelled', 'discarded']).not.toContain(row.product_status);
+      }
+    });
+
+    test('should return rows sorted by pickup date ascending', async () => {
+      const data = await reportService.getBookingDetails({});
+      for (let i = 1; i < data.length; i++) {
+        expect(new Date(data[i].pickup_date).getTime())
+          .toBeGreaterThanOrEqual(new Date(data[i - 1].pickup_date).getTime());
       }
     });
   });

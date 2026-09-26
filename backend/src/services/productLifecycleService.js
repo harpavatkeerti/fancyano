@@ -1435,7 +1435,13 @@ class ProductLifecycleService {
         );
       }
 
-      // ── 8. Activity log ─────────────────────────────────────────────────────
+      // ── 8. Mark security as settled ──────────────────────────────────────
+      await client.query(
+        `UPDATE booking_products SET security_settled = TRUE, updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
+        [bookingProductId]
+      );
+
+      // ── 9. Activity log ─────────────────────────────────────────────────────
       await client.query(
         `INSERT INTO booking_activity_log (booking_id, event_type, details, performed_by)
          VALUES ($1, 'security_return_processed', $2, $3)`,

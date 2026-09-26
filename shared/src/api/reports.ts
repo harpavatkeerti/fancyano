@@ -22,6 +22,7 @@ export function createReportsApi(api: AxiosInstance) {
 
     // Security Deposits
     getSecurityDeposits: (params?: Record<string, any>) => api.get('/reports/security-deposits', { params }),
+    getSecurityDepositOutstanding: () => api.get('/reports/security-deposits/outstanding'),
 
     // Customer Reports
     getCustomers: (params?: Record<string, any>) => api.get('/reports/customers', { params }),
@@ -36,6 +37,9 @@ export function createReportsApi(api: AxiosInstance) {
     // P&L Dashboard
     getPnl: (params?: Record<string, any>) => api.get('/reports/pnl', { params }),
     getPnlMonthly: (fy_start_year: number) => api.get('/reports/pnl/monthly', { params: { fy_start_year } }),
+
+    // Booking Details (per-product report)
+    getBookingDetails: (params?: Record<string, any>) => api.get('/reports/booking-details', { params }),
 
     // Export & Sharing
     exportPdf: (moduleName: string, params?: Record<string, any>) =>

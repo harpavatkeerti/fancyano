@@ -173,6 +173,17 @@ router.get('/security-deposits', requireRole('admin'), async (req, res) => {
   }
 });
 
+// GET /reports/security-deposits/outstanding — Booking-level outstanding security deposits
+router.get('/security-deposits/outstanding', requireRole('admin'), async (req, res) => {
+  try {
+    const data = await reportService.getSecurityDepositOutstanding();
+    res.json(data);
+  } catch (error) {
+    console.error('Error fetching outstanding security deposits:', error);
+    res.status(500).json({ error: 'Failed to fetch outstanding security deposits' });
+  }
+});
+
 // ──────────────────────────────────────────────────────────────────────────
 // MODULE 11: Customer Report
 // ──────────────────────────────────────────────────────────────────────────
@@ -239,6 +250,22 @@ router.get('/product-performance', requireRole('admin'), async (req, res) => {
 });
 
 // ──────────────────────────────────────────────────────────────────────────
+// MODULE 14: Booking Details (per-product report)
+// ──────────────────────────────────────────────────────────────────────────
+
+// GET /reports/booking-details — Per-product booking details filtered by pickup date
+router.get('/booking-details', requireRole('admin'), async (req, res) => {
+  try {
+    const { pickup_from, pickup_to } = req.query;
+    const data = await reportService.getBookingDetails({ pickup_from, pickup_to });
+    res.json(data);
+  } catch (error) {
+    console.error('Error fetching booking details report:', error);
+    res.status(500).json({ error: 'Failed to fetch booking details report' });
+  }
+});
+
+// ──────────────────────────────────────────────────────────────────────────
 // MODULE 9: Profit & Loss Dashboard
 // ──────────────────────────────────────────────────────────────────────────
 
@@ -284,6 +311,7 @@ async function fetchModuleData(moduleName, query) {
     case 'salesman':  return { data: await reportService.getSalesmanPerformance() };
     case 'products':  return { data: await reportService.getProductPerformance({ limit: 10000 }) };
     case 'pnl':       return { data: await reportService.getProfitAndLoss({ start_date, end_date }), isPnlSummary: true };
+    case 'booking-details': return { data: await reportService.getBookingDetails({ pickup_from: start_date, pickup_to: end_date }) };
     default:          throw Object.assign(new Error(`Unknown module: ${moduleName}`), { status: 400 });
   }
 }

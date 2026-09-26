@@ -61,6 +61,16 @@ function csvEscape(val) {
   return s;
 }
 
+/** Format measurements JSONB into readable key: value pairs */
+function formatMeasurements(m) {
+  if (!m || typeof m !== 'object') return '—';
+  const entries = Object.entries(m).filter(([, v]) => v !== null && v !== undefined && v !== '');
+  if (entries.length === 0) return '—';
+  return entries
+    .map(([k, v]) => `${k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}: ${v}`)
+    .join(', ');
+}
+
 /** Build CSV string from headers and rows */
 function buildCsv(headers, rows) {
   const headerLine = headers.map(h => csvEscape(h.label)).join(',');
@@ -524,6 +534,46 @@ const moduleConfigs = {
         { label: 'Total Revenue', value: fmt(summaryData.total_revenue) },
         { label: 'Total Costs', value: fmt(summaryData.total_costs) },
         { label: 'Net Profit', value: fmt(summaryData.net_profit) },
+      ];
+    }
+  },
+
+  'booking-details': {
+    title: 'Booking Details',
+    csvHeaders: [
+      { label: 'Pickup Date', value: r => fmtDate(r.pickup_date) },
+      { label: 'Drop Date', value: r => fmtDate(r.drop_date) },
+      { label: 'Booking ID', value: r => r.booking_id },
+      { label: 'Product', value: r => r.product_name },
+      { label: 'Code', value: r => r.product_code },
+      { label: 'Size', value: r => r.size || '' },
+      { label: 'Customer', value: r => r.customer_name },
+      { label: 'Phone', value: r => r.customer_phone },
+      { label: 'Alt Phone', value: r => r.customer_alternate_phone || '' },
+      { label: 'Transport Opted', value: r => r.transport_opted ? 'Yes' : 'No' },
+      { label: 'Transporter', value: r => r.transport_details?.transporter_name || '' },
+      { label: 'Bus No', value: r => r.transport_details?.bus_no || '' },
+      { label: 'Destination', value: r => r.transport_details?.destination || '' },
+      { label: 'Dest Phone', value: r => r.transport_details?.destination_phone || '' },
+      { label: 'Measurements', value: r => formatMeasurements(r.measurements) },
+    ],
+    pdfColumns: [
+      { label: 'Pickup', value: r => fmtDate(r.pickup_date), width: 60 },
+      { label: 'Drop', value: r => fmtDate(r.drop_date), width: 60 },
+      { label: 'Bkg#', value: r => r.booking_id, width: 35 },
+      { label: 'Product', value: r => r.product_name + (r.size ? ` (${r.size})` : ''), width: 95 },
+      { label: 'Customer', value: r => r.customer_name, width: 70 },
+      { label: 'Phone', value: r => r.customer_phone, width: 70 },
+      { label: 'Transport', value: r => r.transport_opted ? (r.transport_details?.transporter_name || 'Yes') : 'No', width: 60 },
+      { label: 'Measurements', value: r => formatMeasurements(r.measurements), width: 65 },
+    ],
+    summary: (data) => {
+      const uniqueBookings = new Set(data.map(r => r.booking_id)).size;
+      const transportCount = data.filter(r => r.transport_opted).length;
+      return [
+        { label: 'Total Products', value: String(data.length) },
+        { label: 'Unique Bookings', value: String(uniqueBookings) },
+        { label: 'Transport Opted', value: String(transportCount) },
       ];
     }
   },

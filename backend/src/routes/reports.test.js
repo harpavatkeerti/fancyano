@@ -136,6 +136,25 @@ describe('Reports Routes', () => {
     });
   });
 
+  describe('GET /reports/security-deposits/outstanding', () => {
+    test('should return outstanding security deposits for admin', async () => {
+      const response = await request(app).get('/reports/security-deposits/outstanding');
+      expect(response.status).toBe(200);
+      expect(Array.isArray(response.body)).toBe(true);
+      if (response.body.length > 0) {
+        expect(response.body[0]).toHaveProperty('booking_id');
+        expect(response.body[0]).toHaveProperty('customer_name');
+        expect(response.body[0]).toHaveProperty('held');
+        expect(response.body[0].held).toBeGreaterThan(0);
+      }
+    });
+
+    test('should return 403 for salesman', async () => {
+      const response = await request(salesmanApp).get('/reports/security-deposits/outstanding');
+      expect(response.status).toBe(403);
+    });
+  });
+
   // ── Customer Report ──
   describe('GET /reports/customers', () => {
     test('should return customer report', async () => {
@@ -188,6 +207,64 @@ describe('Reports Routes', () => {
       const response = await request(app).get('/reports/product-performance');
       expect(response.status).toBe(200);
       expect(Array.isArray(response.body)).toBe(true);
+    });
+  });
+
+  // ── Booking Details ──
+  describe('GET /reports/booking-details', () => {
+    test('should return booking details for admin', async () => {
+      const response = await request(app).get('/reports/booking-details');
+      expect(response.status).toBe(200);
+      expect(Array.isArray(response.body)).toBe(true);
+    });
+
+    test('should accept pickup date filter parameters', async () => {
+      const response = await request(app)
+        .get('/reports/booking-details?pickup_from=2025-01-01&pickup_to=2025-12-31');
+      expect(response.status).toBe(200);
+      expect(Array.isArray(response.body)).toBe(true);
+    });
+
+    test('should return rows with expected fields when data exists', async () => {
+      const response = await request(app).get('/reports/booking-details');
+      expect(response.status).toBe(200);
+      if (response.body.length > 0) {
+        const row = response.body[0];
+        expect(row).toHaveProperty('booking_product_id');
+        expect(row).toHaveProperty('booking_id');
+        expect(row).toHaveProperty('pickup_date');
+        expect(row).toHaveProperty('drop_date');
+        expect(row).toHaveProperty('product_name');
+        expect(row).toHaveProperty('product_code');
+        expect(row).toHaveProperty('customer_name');
+        expect(row).toHaveProperty('customer_phone');
+        expect(row).toHaveProperty('transport_opted');
+      }
+    });
+
+    test('should return rows sorted by pickup date ascending', async () => {
+      const response = await request(app).get('/reports/booking-details');
+      expect(response.status).toBe(200);
+      if (response.body.length > 1) {
+        for (let i = 1; i < response.body.length; i++) {
+          const prevDate = new Date(response.body[i - 1].pickup_date);
+          const currDate = new Date(response.body[i].pickup_date);
+          expect(currDate.getTime()).toBeGreaterThanOrEqual(prevDate.getTime());
+        }
+      }
+    });
+
+    test('should exclude cancelled and discarded products', async () => {
+      const response = await request(app).get('/reports/booking-details');
+      expect(response.status).toBe(200);
+      response.body.forEach((row) => {
+        expect(['cancelled', 'discarded']).not.toContain(row.product_status);
+      });
+    });
+
+    test('should return 403 for salesman', async () => {
+      const response = await request(salesmanApp).get('/reports/booking-details');
+      expect(response.status).toBe(403);
     });
   });
 });

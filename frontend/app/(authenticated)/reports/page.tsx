@@ -77,6 +77,14 @@ interface SecurityDepositRow {
   held: number;
 }
 
+interface SecurityDepositOutstandingRow {
+  booking_id: number;
+  customer_name: string;
+  customer_phone: string;
+  booking_status: string;
+  held: number;
+}
+
 interface CustomerRow {
   user_id: number;
   customer_name: string;
@@ -121,6 +129,7 @@ const reportModules = [
   { key: 'salesman',   label: 'Salesman Performance',  icon: '📊', section: 'Business' },
   { key: 'products',   label: 'Product Performance',   icon: '🏆', section: 'Business' },
   { key: 'pnl',         label: 'Profit & Loss',          icon: '📈', section: 'Dashboard' },
+  { key: 'booking-details', label: 'Booking Details', icon: '📋', section: 'Operations' },
 ];
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -175,6 +184,7 @@ export default function ReportsPage() {
 
   // --- Security deposits state ---
   const [securityDeposits, setSecurityDeposits] = useState<SecurityDepositRow[]>([]);
+  const [securityDepositOutstanding, setSecurityDepositOutstanding] = useState<SecurityDepositOutstandingRow[]>([]);
 
   // --- Customer state ---
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
@@ -213,6 +223,38 @@ export default function ReportsPage() {
   const [pnlCustomStart, setPnlCustomStart] = useState('');
   const [pnlCustomEnd, setPnlCustomEnd] = useState('');
 
+  // --- Booking details state ---
+  interface BookingDetailRow {
+    booking_product_id: number;
+    booking_id: number;
+    pickup_date: string;
+    drop_date: string;
+    product_status: string;
+    size: string | null;
+    measurements: Record<string, any> | null;
+    special_requirements: string | null;
+    product_name: string;
+    product_code: string;
+    customer_name: string;
+    customer_phone: string;
+    customer_alternate_phone: string | null;
+    transport_opted: boolean;
+    transport_details: {
+      transporter_id?: number;
+      transporter_name?: string;
+      phone?: string;
+      bus_no?: string;
+      source_address?: string;
+      destination?: string;
+      destination_address?: string;
+      destination_phone?: string;
+    } | null;
+  }
+  const [bookingDetailsData, setBookingDetailsData] = useState<BookingDetailRow[]>([]);
+  const [bookingDetailsFilters, setBookingDetailsFilters] = useState({ pickup_from: '', pickup_to: '' });
+  const [bookingDetailsExpandedRows, setBookingDetailsExpandedRows] = useState<Set<number>>(new Set());
+  const [bookingDetailsPrintMode, setBookingDetailsPrintMode] = useState(false);
+
   // --- Export & Share state ---
   const [exporting, setExporting] = useState(false);
   const [showEmailModal, setShowEmailModal] = useState(false);
@@ -243,6 +285,10 @@ export default function ReportsPage() {
           params.start_date = `${pnlFyYear}-04-01`;
           params.end_date = `${pnlFyYear + 1}-03-31`;
         }
+        break;
+      case 'booking-details':
+        if (bookingDetailsFilters.pickup_from) params.start_date = bookingDetailsFilters.pickup_from;
+        if (bookingDetailsFilters.pickup_to) params.end_date = bookingDetailsFilters.pickup_to;
         break;
     }
     return params;
@@ -400,8 +446,12 @@ export default function ReportsPage() {
   const loadSecurityDeposits = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await reportsApi.getSecurityDeposits();
-      setSecurityDeposits(res.data);
+      const [summaryRes, outstandingRes] = await Promise.all([
+        reportsApi.getSecurityDeposits(),
+        reportsApi.getSecurityDepositOutstanding()
+      ]);
+      setSecurityDeposits(summaryRes.data);
+      setSecurityDepositOutstanding(outstandingRes.data);
     } catch (err) {
       toast.error('Failed to load security deposits');
     } finally {
@@ -494,6 +544,22 @@ export default function ReportsPage() {
     if (activeReport === 'pnl') loadPnl();
   }, [pnlFyYear, pnlMode]);
 
+  // --- Booking details loader ---
+  const loadBookingDetails = useCallback(async (filters?: { pickup_from?: string; pickup_to?: string }) => {
+    setLoading(true);
+    try {
+      const cleanParams: Record<string, string> = {};
+      if (filters?.pickup_from) cleanParams.pickup_from = filters.pickup_from;
+      if (filters?.pickup_to) cleanParams.pickup_to = filters.pickup_to;
+      const res = await reportsApi.getBookingDetails(cleanParams);
+      setBookingDetailsData(res.data);
+    } catch (err) {
+      toast.error('Failed to load booking details');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   // ── Load data when report changes ─────────────────────────────────────
 
   useEffect(() => {
@@ -508,8 +574,9 @@ export default function ReportsPage() {
       case 'products':  loadProducts(); break;
       case 'expenses':  loadExpenses(); break;
       case 'pnl':       loadPnl(); break;
+      case 'booking-details': loadBookingDetails(); break;
     }
-  }, [activeReport, loadLedger, loadRental, loadCharges, loadDeadInventory, loadSecurityDeposits, loadCustomers, loadSalesmen, loadProducts, loadExpenses, loadPnl]);
+  }, [activeReport, loadLedger, loadRental, loadCharges, loadDeadInventory, loadSecurityDeposits, loadCustomers, loadSalesmen, loadProducts, loadExpenses, loadPnl, loadBookingDetails]);
 
   // ── Cash adjustment actions ───────────────────────────────────────────
 
@@ -1168,6 +1235,55 @@ export default function ReportsPage() {
             </table>
           </div>
         </div>
+
+        {/* Outstanding Security Deposits by Booking */}
+        <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-100">
+            <h3 className="text-sm font-semibold text-gray-700">Outstanding Security Deposits by Booking</h3>
+            <p className="text-xs text-gray-400 mt-0.5">Bookings with unreturned security deposits</p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-gray-200">
+              <thead className="bg-gray-50">
+                <tr>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Order ID</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Customer</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Phone</th>
+                  <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Status</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold text-gray-600">Held</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {securityDepositOutstanding.length === 0 ? (
+                  <tr><td colSpan={5} className="px-4 py-8 text-center text-gray-400">No outstanding security deposits</td></tr>
+                ) : securityDepositOutstanding.map(row => (
+                  <tr key={row.booking_id} className="hover:bg-gray-50 transition-colors">
+                    <td className="px-4 py-3 text-sm">
+                      <Link
+                        href={`/bookings/${row.booking_id}`}
+                        className="text-red-600 hover:text-red-800 font-semibold underline"
+                      >
+                        #{row.booking_id}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-3 text-sm font-medium text-gray-900">{row.customer_name || '—'}</td>
+                    <td className="px-4 py-3 text-sm text-gray-500">{row.customer_phone || '—'}</td>
+                    <td className="px-4 py-3">
+                      <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                        row.booking_status === 'completed' ? 'bg-green-100 text-green-700' :
+                        row.booking_status === 'cancelled' ? 'bg-red-100 text-red-700' :
+                        'bg-blue-100 text-blue-700'
+                      }`}>
+                        {row.booking_status ? row.booking_status.charAt(0).toUpperCase() + row.booking_status.slice(1) : '—'}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-sm text-right font-semibold text-blue-600">{fmt(row.held)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     );
   };
@@ -1702,6 +1818,301 @@ export default function ReportsPage() {
 
   // ── Active panel renderer ─────────────────────────────────────────────
 
+  // ── Booking Details Panel ──────────────────────────────────────────────
+
+  const fmtMeasurements = (m: Record<string, any> | null) => {
+    if (!m || typeof m !== 'object') return null;
+    const entries = Object.entries(m).filter(([, v]) => v !== null && v !== undefined && v !== '');
+    return entries.length > 0 ? entries : null;
+  };
+
+  const handleBookingDetailsFilter = () => {
+    loadBookingDetails(bookingDetailsFilters);
+  };
+
+  const clearBookingDetailsFilters = () => {
+    setBookingDetailsFilters({ pickup_from: '', pickup_to: '' });
+    loadBookingDetails({ pickup_from: '', pickup_to: '' });
+  };
+
+  const toggleExpandRow = (id: number) => {
+    setBookingDetailsExpandedRows(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
+  // Group data by booking_id for print card view
+  const groupByBooking = (data: BookingDetailRow[]) => {
+    const groups: Map<number, BookingDetailRow[]> = new Map();
+    data.forEach(row => {
+      if (!groups.has(row.booking_id)) groups.set(row.booking_id, []);
+      groups.get(row.booking_id)!.push(row);
+    });
+    return groups;
+  };
+
+  const handlePrint = () => {
+    setBookingDetailsPrintMode(true);
+    setTimeout(() => {
+      window.print();
+      setBookingDetailsPrintMode(false);
+    }, 200);
+  };
+
+  const renderBookingDetails = () => {
+    const grouped = groupByBooking(bookingDetailsData);
+    const uniqueBookings = grouped.size;
+    const transportCount = bookingDetailsData.filter(r => r.transport_opted).length;
+
+    return (
+      <div className="space-y-6">
+        {/* Summary Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 print:hidden">
+          {renderSummaryCard('Total Products', String(bookingDetailsData.length), 'Items in date range')}
+          {renderSummaryCard('Unique Bookings', String(uniqueBookings), 'Distinct bookings')}
+          {renderSummaryCard('Transport Opted', String(transportCount), `${bookingDetailsData.length > 0 ? Math.round(transportCount / bookingDetailsData.length * 100) : 0}% of products`)}
+        </div>
+
+        {/* Filters */}
+        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 print:hidden">
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="sm:col-span-2">
+              <DateRangePicker
+                label="📅 Pickup Date Range"
+                startDate={bookingDetailsFilters.pickup_from}
+                endDate={bookingDetailsFilters.pickup_to}
+                onStartDateChange={(date) => { setBookingDetailsFilters(f => ({ ...f, pickup_from: date })); }}
+                onEndDateChange={(date) => { setBookingDetailsFilters(f => ({ ...f, pickup_to: date })); }}
+                minDate="2000-01-01"
+                compact
+                startLabel="Pickup From"
+                endLabel="Pickup To"
+              />
+            </div>
+            <button onClick={handleBookingDetailsFilter} className="px-4 py-2 bg-red-600 text-white rounded-lg text-sm font-medium hover:bg-red-700 transition-colors">
+              Apply
+            </button>
+            {(bookingDetailsFilters.pickup_from || bookingDetailsFilters.pickup_to) && (
+              <button onClick={clearBookingDetailsFilters} className="px-3 py-2 text-sm text-gray-600 hover:text-red-600 font-medium transition-colors">
+                Clear
+              </button>
+            )}
+            <div className="ml-auto">
+              <button
+                onClick={handlePrint}
+                className="flex items-center gap-1.5 px-4 py-2 bg-gray-800 text-white text-sm font-medium rounded-lg hover:bg-gray-900 transition-colors"
+              >
+                🖨️ Print
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* ── Table View (on-screen) ── */}
+        <div className="print:hidden">
+          {bookingDetailsData.length === 0 ? (
+            <div className="text-center py-16 text-gray-400">
+              <p className="text-lg">No booking details found</p>
+              <p className="text-sm mt-1">Select a pickup date range and click Apply</p>
+            </div>
+          ) : (
+            <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="bg-gray-50 border-b border-gray-200">
+                      <th className="px-3 py-3 text-left text-xs font-semibold text-gray-600">Pickup</th>
+                      <th className="px-3 py-3 text-left text-xs font-semibold text-gray-600">Drop</th>
+                      <th className="px-3 py-3 text-left text-xs font-semibold text-gray-600">Bkg#</th>
+                      <th className="px-3 py-3 text-left text-xs font-semibold text-gray-600">Product</th>
+                      <th className="px-3 py-3 text-left text-xs font-semibold text-gray-600">Customer</th>
+                      <th className="px-3 py-3 text-left text-xs font-semibold text-gray-600">Phone</th>
+                      <th className="px-3 py-3 text-left text-xs font-semibold text-gray-600">Transport</th>
+                      <th className="px-3 py-3 text-left text-xs font-semibold text-gray-600">Measurements</th>
+                      <th className="px-3 py-3 text-center text-xs font-semibold text-gray-600"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {bookingDetailsData.map(row => {
+                      const expanded = bookingDetailsExpandedRows.has(row.booking_product_id);
+                      const mEntries = fmtMeasurements(row.measurements);
+                      return (
+                        <>
+                          <tr key={row.booking_product_id} className="hover:bg-gray-50 transition-colors">
+                            <td className="px-3 py-2.5 whitespace-nowrap">{fmtDate(row.pickup_date)}</td>
+                            <td className="px-3 py-2.5 whitespace-nowrap">{fmtDate(row.drop_date)}</td>
+                            <td className="px-3 py-2.5">
+                              <Link href={`/bookings/${row.booking_id}`} className="text-red-600 hover:underline font-medium">
+                                #{row.booking_id}
+                              </Link>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <span className="font-medium">{row.product_name}</span>
+                              {row.product_code && <span className="text-gray-400 text-xs ml-1">({row.product_code})</span>}
+                              {row.size && <span className="text-xs bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded ml-1">{row.size}</span>}
+                            </td>
+                            <td className="px-3 py-2.5 font-medium">{row.customer_name}</td>
+                            <td className="px-3 py-2.5 text-xs">
+                              <div>{row.customer_phone}</div>
+                              {row.customer_alternate_phone && <div className="text-gray-400">{row.customer_alternate_phone}</div>}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              {row.transport_opted ? (
+                                <span className="inline-flex items-center gap-1 text-green-700 bg-green-50 px-2 py-0.5 rounded-full text-xs font-medium">✅ Yes</span>
+                              ) : (
+                                <span className="text-gray-400 text-xs">No</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              {mEntries ? (
+                                <span className="text-xs text-gray-500">{mEntries.length} field{mEntries.length > 1 ? 's' : ''}</span>
+                              ) : (
+                                <span className="text-gray-300 text-xs">—</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 text-center">
+                              {(row.transport_opted || mEntries) && (
+                                <button
+                                  onClick={() => toggleExpandRow(row.booking_product_id)}
+                                  className="text-gray-400 hover:text-gray-700 text-xs transition-colors"
+                                >
+                                  {expanded ? '▲ Less' : '▼ More'}
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                          {expanded && (
+                            <tr key={`${row.booking_product_id}-detail`} className="bg-gray-50">
+                              <td colSpan={9} className="px-6 py-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                                  {row.transport_opted && row.transport_details && (
+                                    <div>
+                                      <p className="font-semibold text-gray-700 mb-1">🚚 Transport Details</p>
+                                      <div className="bg-white rounded-lg p-3 space-y-1 border border-gray-200">
+                                        {row.transport_details.transporter_name && <p><span className="text-gray-500">Transporter:</span> {row.transport_details.transporter_name}</p>}
+                                        {row.transport_details.bus_no && <p><span className="text-gray-500">Bus No:</span> {row.transport_details.bus_no}</p>}
+                                        {row.transport_details.phone && <p><span className="text-gray-500">Phone:</span> {row.transport_details.phone}</p>}
+                                        {row.transport_details.destination && <p><span className="text-gray-500">Destination:</span> {row.transport_details.destination}</p>}
+                                        {row.transport_details.destination_address && <p><span className="text-gray-500">Address:</span> {row.transport_details.destination_address}</p>}
+                                        {row.transport_details.destination_phone && <p><span className="text-gray-500">Dest Phone:</span> {row.transport_details.destination_phone}</p>}
+                                      </div>
+                                    </div>
+                                  )}
+                                  {mEntries && (
+                                    <div>
+                                      <p className="font-semibold text-gray-700 mb-1">📏 Measurements</p>
+                                      <div className="bg-white rounded-lg p-3 border border-gray-200">
+                                        <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+                                          {mEntries.map(([key, val]) => (
+                                            <p key={key}>
+                                              <span className="text-gray-500">{key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}:</span>{' '}
+                                              <span className="font-medium">{String(val)}</span>
+                                            </p>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  )}
+                                  {row.special_requirements && (
+                                    <div className="sm:col-span-2">
+                                      <p className="font-semibold text-gray-700 mb-1">📝 Special Requirements</p>
+                                      <p className="text-gray-600">{row.special_requirements}</p>
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ── Print Card View ── */}
+        {bookingDetailsPrintMode && (
+          <div className="hidden print:block">
+            <div className="text-center mb-4">
+              <h2 className="text-lg font-bold">Booking Details Report</h2>
+              {bookingDetailsFilters.pickup_from && bookingDetailsFilters.pickup_to && (
+                <p className="text-sm text-gray-600">Pickup: {fmtDate(bookingDetailsFilters.pickup_from)} — {fmtDate(bookingDetailsFilters.pickup_to)}</p>
+              )}
+              <p className="text-xs text-gray-400">Generated: {new Date().toLocaleDateString('en-IN')}</p>
+            </div>
+            {Array.from(grouped.entries()).map(([bookingId, products]) => {
+              const first = products[0];
+              return (
+                <div key={bookingId} className="border border-gray-400 rounded-lg mb-4 break-inside-avoid">
+                  {/* Card Header */}
+                  <div className="bg-gray-100 px-4 py-2 rounded-t-lg border-b border-gray-300">
+                    <p className="font-bold text-sm">
+                      Booking #{bookingId} &nbsp;|&nbsp; Pickup: {fmtDate(first.pickup_date)} &nbsp;|&nbsp; Drop: {fmtDate(first.drop_date)}
+                    </p>
+                    <p className="text-xs text-gray-700">
+                      Customer: {first.customer_name} &nbsp;|&nbsp; Ph: {first.customer_phone}
+                      {first.customer_alternate_phone ? ` | Alt Ph: ${first.customer_alternate_phone}` : ''}
+                    </p>
+                  </div>
+                  {/* Products */}
+                  <div className="px-4 py-2">
+                    {products.map((prod, idx) => {
+                      const pm = fmtMeasurements(prod.measurements);
+                      return (
+                        <div key={prod.booking_product_id}>
+                          {idx > 0 && <hr className="border-dashed border-gray-300 my-2" />}
+                          <p className="font-semibold text-sm">
+                            Product: {prod.product_name}
+                            {prod.product_code ? ` (${prod.product_code})` : ''}
+                            {prod.size ? ` | Size: ${prod.size}` : ''}
+                          </p>
+                          {/* Per-product dates if different from first */}
+                          {(prod.pickup_date !== first.pickup_date || prod.drop_date !== first.drop_date) && (
+                            <p className="text-xs text-gray-600">
+                              Pickup: {fmtDate(prod.pickup_date)} | Drop: {fmtDate(prod.drop_date)}
+                            </p>
+                          )}
+                          <p className="text-xs mt-0.5">
+                            <span className="font-medium">Transport:</span>{' '}
+                            {prod.transport_opted ? (
+                              <>
+                                ✅ Yes
+                                {prod.transport_details?.transporter_name && ` — ${prod.transport_details.transporter_name}`}
+                                {prod.transport_details?.bus_no && ` | Bus: ${prod.transport_details.bus_no}`}
+                                {prod.transport_details?.destination && ` | Dest: ${prod.transport_details.destination}`}
+                                {prod.transport_details?.destination_phone && ` | Ph: ${prod.transport_details.destination_phone}`}
+                              </>
+                            ) : 'No'}
+                          </p>
+                          {pm && (
+                            <p className="text-xs mt-0.5">
+                              <span className="font-medium">Measurements:</span>{' '}
+                              {pm.map(([k, v]) => `${k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}: ${v}`).join(' | ')}
+                            </p>
+                          )}
+                          {prod.special_requirements && (
+                            <p className="text-xs mt-0.5 text-gray-600">
+                              <span className="font-medium">Notes:</span> {prod.special_requirements}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const renderActiveReport = () => {
     if (loading) {
       return (
@@ -1722,6 +2133,7 @@ export default function ReportsPage() {
       case 'products':  return renderProducts();
       case 'expenses':  return renderExpenses();
       case 'pnl':       return renderPnl();
+      case 'booking-details': return renderBookingDetails();
       default:          return null;
     }
   };
@@ -1733,13 +2145,13 @@ export default function ReportsPage() {
   return (
     <div className="space-y-0">
       {/* Page Header */}
-      <div className="flex justify-between items-center mb-6">
+      <div className="flex justify-between items-center mb-6 print:hidden">
         <h1 className="text-3xl font-bold text-black">Reports</h1>
       </div>
 
       <div className="flex gap-6">
         {/* Report Navigation Sidebar */}
-        <div className="w-56 flex-shrink-0">
+        <div className="w-56 flex-shrink-0 print:hidden">
           <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden sticky top-24">
             {sections.map(section => (
               <div key={section}>
@@ -1767,7 +2179,7 @@ export default function ReportsPage() {
 
         {/* Report Content */}
         <div className="flex-1 min-w-0">
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-4 flex items-center justify-between print:hidden">
             <h2 className="text-xl font-bold text-gray-900">
               {reportModules.find(m => m.key === activeReport)?.icon}{' '}
               {reportModules.find(m => m.key === activeReport)?.label}
