@@ -7,6 +7,10 @@ export function createLifecycleApi(api: ApiClient) {
       booking_product_ids: number[];
       picked_up_by: string;
     }) => api.post(`/lifecycle/${bookingId}/products/pickup`, data),
+
+    // Check which confirmed products are eligible for pickup (security paid, not expired, etc.)
+    checkPickupEligibility: (bookingId: number) =>
+      api.get<{ eligible_product_ids: number[]; total_confirmed: number }>(`/lifecycle/${bookingId}/products/pickup-eligibility`),
     
     // Return products (marks as completed — no fees created here)
     returnProducts: (bookingId: number, data: {

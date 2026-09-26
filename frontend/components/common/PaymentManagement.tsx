@@ -23,6 +23,8 @@ interface PaymentManagementProps {
   onPaymentUpdate: () => void;
   onStatusUpdate?: (status: string) => void; // Optional callback to update booking status
   onFirstPayment?: () => void; // Optional callback fired after the first successful payment (and auto-confirm)
+  /** Called after a payment that causes all confirmed products to have fully paid security — triggers pickup prompt */
+  onPickupPrompt?: (eligibleProductIds: number[]) => void;
   userRole?: 'admin' | 'salesman'; // Role-based button visibility
   isFullyCancelled?: boolean; // Show only transaction history for fully cancelled bookings
   refreshTrigger?: number; // Increment to trigger re-fetch from parent
@@ -45,6 +47,7 @@ export function PaymentManagement({
   onPaymentUpdate,
   onStatusUpdate,
   onFirstPayment,
+  onPickupPrompt,
   userRole = 'admin', // Default to admin if not specified
   isFullyCancelled = false,
   refreshTrigger = 0
@@ -288,6 +291,20 @@ export function PaymentManagement({
 
       // Update booking status based on new payment/refund
       await calculateAndUpdateBookingStatus();
+
+      // After a payment, check if any confirmed products are now eligible for pickup
+      // Backend's validatePickupEligibility handles all the logic (security paid, not expired, etc.)
+      if (transactionType === 'payment' && onPickupPrompt) {
+        try {
+          const eligibility = await lifecycleApi.checkPickupEligibility(bookingId);
+          if (eligibility.data.eligible_product_ids.length > 0) {
+            onPickupPrompt(eligibility.data.eligible_product_ids);
+          }
+        } catch (err) {
+          // Non-critical — don't block the payment flow
+          console.error('Error checking pickup eligibility:', err);
+        }
+      }
 
       // Notify parent to refresh booking data
       onPaymentUpdate();

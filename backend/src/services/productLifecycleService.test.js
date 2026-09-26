@@ -1181,6 +1181,59 @@ describe('ProductLifecycleService', () => {
     });
   });
 
+  describe('validatePickupEligibility', () => {
+    test('should return eligible when product is confirmed and security fully paid', async () => {
+      // Pay full security
+      await pool.query(
+        `UPDATE product_charges SET paid_amount = due_amount WHERE booking_product_id = $1 AND charge_type = 'security'`,
+        [testBookingProductId]
+      );
+
+      const result = await productLifecycleService.validatePickupEligibility(testBookingProductId);
+      expect(result.eligible).toBe(true);
+    });
+
+    test('should return ineligible when security is not fully paid', async () => {
+      // Security is 0 paid by default from beforeEach
+      const result = await productLifecycleService.validatePickupEligibility(testBookingProductId);
+      expect(result.eligible).toBe(false);
+      expect(result.reason).toContain('security');
+    });
+
+    test('should return ineligible when product is not confirmed', async () => {
+      await pool.query(
+        `UPDATE booking_products SET status = 'in_progress' WHERE id = $1`,
+        [testBookingProductId]
+      );
+
+      const result = await productLifecycleService.validatePickupEligibility(testBookingProductId);
+      expect(result.eligible).toBe(false);
+      expect(result.reason).toContain('must be confirmed');
+    });
+
+    test('should return ineligible for non-existent booking product', async () => {
+      const result = await productLifecycleService.validatePickupEligibility(999999);
+      expect(result.eligible).toBe(false);
+      expect(result.reason).toContain('not found');
+    });
+
+    test('should allow pickup even when booking period has expired', async () => {
+      // Set both dates to the past (chk_product_dates requires booked_from <= booked_to)
+      await pool.query(
+        `UPDATE booking_products SET booked_from = CURRENT_DATE - 15, booked_to = CURRENT_DATE - 10 WHERE id = $1`,
+        [testBookingProductId]
+      );
+      // Pay full security
+      await pool.query(
+        `UPDATE product_charges SET paid_amount = due_amount WHERE booking_product_id = $1 AND charge_type = 'security'`,
+        [testBookingProductId]
+      );
+
+      const result = await productLifecycleService.validatePickupEligibility(testBookingProductId);
+      expect(result.eligible).toBe(true);
+    });
+  });
+
   describe('returnProducts', () => {
     beforeEach(async () => {
       // Set product to in_progress for return tests

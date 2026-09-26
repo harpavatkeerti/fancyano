@@ -45,6 +45,18 @@ router.post('/:bookingId/products/pickup', async (req, res) => {
   }
 });
 
+// GET pickup eligibility for all confirmed products of a booking
+router.get('/:bookingId/products/pickup-eligibility', async (req, res) => {
+  try {
+    const { bookingId } = req.params;
+    const result = await productLifecycleService.getPickupEligibleProducts(parseInt(bookingId));
+    res.json(result);
+  } catch (error) {
+    console.error('Error checking pickup eligibility:', error);
+    res.status(500).json({ error: 'Failed to check pickup eligibility', details: error.message });
+  }
+});
+
 // POST return product(s)
 router.post('/:bookingId/products/return', async (req, res) => {
   try {

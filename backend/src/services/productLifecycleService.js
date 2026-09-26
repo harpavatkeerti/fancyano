@@ -812,8 +812,30 @@ class ProductLifecycleService {
   }
 
   /**
+   * Get all confirmed products for a booking that are eligible for pickup
+   * @param {number} bookingId - Booking ID
+   * @returns {Promise<Object>} - {eligible_product_ids: number[], total_confirmed: number}
+   */
+  async getPickupEligibleProducts(bookingId) {
+    const { rows: confirmedProducts } = await pool.query(
+      `SELECT id FROM booking_products WHERE booking_id = $1 AND status = 'confirmed'`,
+      [bookingId]
+    );
+
+    const eligible = [];
+    for (const bp of confirmedProducts) {
+      const validation = await this.validatePickupEligibility(bp.id);
+      if (validation.eligible) {
+        eligible.push(bp.id);
+      }
+    }
+
+    return { eligible_product_ids: eligible, total_confirmed: confirmedProducts.length };
+  }
+
+  /**
    * Validate if product can be picked up
-   * Requirements: status = 'confirmed', security fully paid, not past booked_to date
+   * Requirements: status = 'confirmed', security fully paid
    * @param {number} bookingProductId - Booking product ID
    * @returns {Promise<Object>} - {eligible: boolean, reason?: string, security_pending?: number}
    */
@@ -836,16 +858,6 @@ class ProductLifecycleService {
         // Check status
         if (bp.status !== 'confirmed') {
           return { eligible: false, reason: `Product status is ${bp.status}, must be confirmed` };
-        }
-
-        // Check if past return date
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const bookedTo = new Date(bp.booked_to);
-        bookedTo.setHours(0, 0, 0, 0);
-
-        if (today > bookedTo) {
-          return { eligible: false, reason: 'Product booking period has expired' };
         }
 
         // Check security deposit paid
@@ -2058,6 +2070,33 @@ class ProductLifecycleService {
            WHERE id = ANY($1::int[])`,
           [discardedProductIds]
         );
+      }
+
+      // Release product tracking for products that were picked up (in_progress).
+      // Without this, the inventory page would still show them as "With Customer".
+      const pickedUpProducts = productsResult.rows.filter(r => r.status === 'in_progress');
+      for (const bp of pickedUpProducts) {
+        const prodRow = await client.query(
+          `SELECT bp.product_id, p.code, bp.size
+           FROM booking_products bp
+           JOIN products p ON p.id = bp.product_id
+           WHERE bp.id = $1`,
+          [bp.id]
+        );
+        if (prodRow.rows[0]) {
+          await client.query(
+            `INSERT INTO product_tracking
+               (product_id, booking_id, product_code, tracking_status, notes, size)
+             VALUES ($1, $2, $3, 'in_house', $4, $5)`,
+            [
+              prodRow.rows[0].product_id,
+              bookingId,
+              prodRow.rows[0].code,
+              `Booking #${bookingId} discarded, product released`,
+              prodRow.rows[0].size || null
+            ]
+          );
+        }
       }
 
       // Recalculate booking date range (releases dates for discarded products)

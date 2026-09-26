@@ -310,8 +310,175 @@ describe('ProductLifecycleService - discardBooking', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Product tracking tests: verify discardBooking resets tracking for picked-up
+// products so they are no longer shown as "With Customer" on the inventory page.
 // ─────────────────────────────────────────────────────────────────────────────
-// Integration tests: verify discarded status is properly excluded from all
+
+describe('Discarded booking — product tracking release', () => {
+  let testProductId;
+  let bookingId;
+
+  beforeAll(async () => {
+    const p = await pool.query(
+      `INSERT INTO products (code, name, rent, security_deposit, category)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      ['TEST-DISCARD-TRACK-001', 'Tracking Discard Test Product', 10000, 5000, 'test']
+    );
+    testProductId = p.rows[0].id;
+  });
+
+  afterAll(async () => {
+    await pool.query(`DELETE FROM product_tracking WHERE product_code = 'TEST-DISCARD-TRACK-001'`);
+    await pool.query(`DELETE FROM products WHERE code = 'TEST-DISCARD-TRACK-001'`);
+  });
+
+  afterEach(async () => {
+    if (bookingId) {
+      await pool.query(`DELETE FROM product_tracking WHERE booking_id = $1`, [bookingId]);
+      await pool.query(`DELETE FROM booking_activity_log WHERE booking_id = $1`, [bookingId]);
+      await pool.query(`DELETE FROM booking_cancellation_history WHERE booking_id = $1`, [bookingId]);
+      await pool.query(`DELETE FROM product_charges WHERE booking_product_id IN (SELECT id FROM booking_products WHERE booking_id = $1)`, [bookingId]);
+      await pool.query(`DELETE FROM payment_transactions WHERE booking_id = $1`, [bookingId]);
+      await pool.query(`DELETE FROM booking_products WHERE booking_id = $1`, [bookingId]);
+      await pool.query(`DELETE FROM bookings WHERE id = $1`, [bookingId]);
+      bookingId = null;
+    }
+  });
+
+  it('should insert in_house tracking when discarding a booking with picked-up products', async () => {
+    // Create, confirm, pickup, then discard
+    const result = await bookingService.createBooking({
+      userId: 1,
+      bookingDate: '2024-01-01',
+      products: [
+        { productId: testProductId, bookedFrom: '2025-11-01', bookedTo: '2025-11-05', rent: 10000, securityDeposit: 5000 },
+      ],
+      transportCharge: 0,
+      createdBy: 'test-user'
+    });
+    bookingId = result.booking_id;
+    await bookingService.confirmBooking(bookingId, 'test-user');
+
+    // Get booking product IDs for pickup
+    const bpResult = await pool.query(
+      'SELECT id FROM booking_products WHERE booking_id = $1',
+      [bookingId]
+    );
+    const bpIds = bpResult.rows.map(r => r.id);
+
+    // Pickup — creates 'picked_by_customer' tracking
+    await productLifecycleService.pickupProducts(bookingId, bpIds, 'test-user');
+
+    // Verify tracking shows picked_by_customer
+    const trackingBefore = await pool.query(
+      `SELECT DISTINCT ON (product_id, size) tracking_status
+       FROM product_tracking
+       WHERE product_id = $1
+       ORDER BY product_id, size, created_at DESC, id DESC`,
+      [testProductId]
+    );
+    expect(trackingBefore.rows[0].tracking_status).toBe('picked_by_customer');
+
+    // Discard the booking
+    await productLifecycleService.discardBooking(bookingId, 'test-admin');
+
+    // Verify tracking now shows in_house
+    const trackingAfter = await pool.query(
+      `SELECT DISTINCT ON (product_id, size) tracking_status, notes
+       FROM product_tracking
+       WHERE product_id = $1
+       ORDER BY product_id, size, created_at DESC, id DESC`,
+      [testProductId]
+    );
+    expect(trackingAfter.rows[0].tracking_status).toBe('in_house');
+    expect(trackingAfter.rows[0].notes).toContain('discarded');
+  });
+
+  it('should NOT insert tracking when discarding a booking with only confirmed (never picked up) products', async () => {
+    // Create and confirm, but do NOT pickup
+    const result = await bookingService.createBooking({
+      userId: 1,
+      bookingDate: '2024-01-01',
+      products: [
+        { productId: testProductId, bookedFrom: '2025-12-01', bookedTo: '2025-12-05', rent: 10000, securityDeposit: 5000 },
+      ],
+      transportCharge: 0,
+      createdBy: 'test-user'
+    });
+    bookingId = result.booking_id;
+    await bookingService.confirmBooking(bookingId, 'test-user');
+
+    // Count tracking records before discard
+    const countBefore = await pool.query(
+      `SELECT COUNT(*)::int AS cnt FROM product_tracking WHERE booking_id = $1`,
+      [bookingId]
+    );
+
+    // Discard the booking
+    await productLifecycleService.discardBooking(bookingId, 'test-admin');
+
+    // No new tracking records should have been inserted
+    const countAfter = await pool.query(
+      `SELECT COUNT(*)::int AS cnt FROM product_tracking WHERE booking_id = $1`,
+      [bookingId]
+    );
+    expect(countAfter.rows[0].cnt).toBe(countBefore.rows[0].cnt);
+  });
+
+  it('should release only picked-up products when booking has mix of confirmed and in_progress', async () => {
+    // Create a second product for mixed scenario
+    const p2 = await pool.query(
+      `INSERT INTO products (code, name, rent, security_deposit, category)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      ['TEST-DISCARD-TRACK-002', 'Tracking Discard Test Product 2', 8000, 4000, 'test']
+    );
+    const testProductId2 = p2.rows[0].id;
+
+    try {
+      const result = await bookingService.createBooking({
+        userId: 1,
+        bookingDate: '2024-01-01',
+        products: [
+          { productId: testProductId, bookedFrom: '2026-01-01', bookedTo: '2026-01-05', rent: 10000, securityDeposit: 5000 },
+          { productId: testProductId2, bookedFrom: '2026-01-01', bookedTo: '2026-01-05', rent: 8000, securityDeposit: 4000 },
+        ],
+        transportCharge: 0,
+        createdBy: 'test-user'
+      });
+      bookingId = result.booking_id;
+      await bookingService.confirmBooking(bookingId, 'test-user');
+
+      // Only pickup the first product
+      const bpResult = await pool.query(
+        'SELECT id, product_id FROM booking_products WHERE booking_id = $1 AND product_id = $2',
+        [bookingId, testProductId]
+      );
+      await productLifecycleService.pickupProducts(bookingId, [bpResult.rows[0].id], 'test-user');
+
+      // Discard the booking
+      await productLifecycleService.discardBooking(bookingId, 'test-admin');
+
+      // Product 1 (was picked up) should have in_house tracking
+      const track1 = await pool.query(
+        `SELECT tracking_status FROM product_tracking
+         WHERE booking_id = $1 AND product_id = $2 AND tracking_status = 'in_house'`,
+        [bookingId, testProductId]
+      );
+      expect(track1.rows.length).toBe(1);
+
+      // Product 2 (was only confirmed) should NOT have any tracking for this booking
+      const track2 = await pool.query(
+        `SELECT tracking_status FROM product_tracking
+         WHERE booking_id = $1 AND product_id = $2`,
+        [bookingId, testProductId2]
+      );
+      expect(track2.rows.length).toBe(0);
+    } finally {
+      await pool.query(`DELETE FROM product_tracking WHERE product_code = 'TEST-DISCARD-TRACK-002'`);
+      await pool.query(`DELETE FROM products WHERE code = 'TEST-DISCARD-TRACK-002'`);
+    }
+  });
+});
 // downstream services. These tests exist specifically to catch missing
 // 'discarded' in NOT IN / .includes() filters across the codebase.
 // ─────────────────────────────────────────────────────────────────────────────

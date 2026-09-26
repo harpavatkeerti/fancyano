@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { bookingsApi, paymentTransactionsApi, settingsApi, PaymentSummary, invoicesApi, SERVER_BASE_URL, usersApi } from '@/lib/api';
+import { bookingsApi, paymentTransactionsApi, settingsApi, PaymentSummary, invoicesApi, SERVER_BASE_URL, usersApi, lifecycleApi } from '@/lib/api';
 import { Booking } from '@/types';
 import { getImageUrl } from '@/lib/imageHelper';
 import { makeShareableUrl } from '@/lib/urlHelper';
@@ -98,6 +98,11 @@ export default function OrderDetailsPage() {
   // Transport details modal state — stores the booking_product being edited
   const [transportEditProduct, setTransportEditProduct] = useState<any | null>(null);
 
+  // Pickup prompt modal — shown after complete security payment
+  const [showPickupPrompt, setShowPickupPrompt] = useState(false);
+  const [pickupPromptProductIds, setPickupPromptProductIds] = useState<number[]>([]);
+  const [pickupPromptLoading, setPickupPromptLoading] = useState(false);
+
   async function handleSaveTransport(data: Record<string | number, TransportFormData>) {
     if (!transportEditProduct || !booking) return;
     const transportDetails: Record<number, TransportFormData> = {};
@@ -108,6 +113,31 @@ export default function OrderDetailsPage() {
     toast.success('Transport details updated');
     setTransportEditProduct(null);
     await fetchBooking();
+  }
+
+  // Pickup prompt handler — called by PaymentManagement after all confirmed products' security is fully paid
+  function handlePickupPrompt(eligibleProductIds: number[]) {
+    setPickupPromptProductIds(eligibleProductIds);
+    setShowPickupPrompt(true);
+  }
+
+  async function handlePickupPromptConfirm() {
+    if (!booking || pickupPromptProductIds.length === 0) return;
+    setPickupPromptLoading(true);
+    try {
+      await lifecycleApi.pickupProducts(booking.id, {
+        booking_product_ids: pickupPromptProductIds,
+        picked_up_by: currentUser.name,
+      });
+      toast.success(`${pickupPromptProductIds.length} product(s) marked as picked up!`);
+      setShowPickupPrompt(false);
+      setPickupPromptProductIds([]);
+      await fetchBooking();
+    } catch (error: any) {
+      toast.error(error?.response?.data?.error || 'Failed to mark as picked up');
+    } finally {
+      setPickupPromptLoading(false);
+    }
   }
 
   // Helper function to extract username from recorded_by field
@@ -1435,13 +1465,14 @@ export default function OrderDetailsPage() {
             bookingId={booking.id}
             totalAmount={paymentSummary ? (paymentSummary.charges.rent.due || 0) : 0}
             securityDeposit={paymentSummary ? (paymentSummary.charges.security.due || 0) : 0}
-            userRole="salesman"
+            userRole={currentUser.role === 'admin' ? 'admin' : 'salesman'}
             isFullyCancelled={booking?.status === 'cancelled' || booking?.status === 'discarded'}
             refreshTrigger={paymentRefreshKey}
             onPaymentUpdate={() => {
               fetchBooking();
             }}
             onFirstPayment={() => setShowMeasurementModal(true)}
+            onPickupPrompt={handlePickupPrompt}
           />
 
         </div>
@@ -1896,6 +1927,52 @@ export default function OrderDetailsPage() {
         />
       )}
       {ConfirmDialogComponent}
+
+      {/* Pickup Prompt Modal — shown after complete security payment */}
+      {showPickupPrompt && booking && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[9998] p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6 animate-scale-in">
+            <div className="mb-4 text-center">
+              <div className="text-4xl mb-3">🚚</div>
+              <h3 className="text-lg font-bold text-gray-900 mb-2">Security Fully Paid!</h3>
+              <p className="text-sm text-gray-600 mb-3">
+                Would you like to mark the following as picked up?
+              </p>
+            </div>
+            <div className="mb-4 space-y-2">
+              {pickupPromptProductIds.map((bpId) => {
+                const product = (booking.products || []).find((p: any) => p.id === bpId);
+                if (!product) return null;
+                return (
+                  <div key={bpId} className="flex items-center gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                    <span className="text-amber-600">📦</span>
+                    <div className="text-sm">
+                      <span className="font-medium text-gray-900">{product.name}</span>
+                      {product.code && <span className="text-gray-500 ml-1">({product.code})</span>}
+                      {product.size && <span className="ml-2 text-xs bg-gray-200 text-gray-700 px-1.5 py-0.5 rounded">{product.size}</span>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex gap-3 justify-end">
+              <button
+                onClick={() => { setShowPickupPrompt(false); setPickupPromptProductIds([]); }}
+                className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-800 font-medium rounded-lg transition-colors"
+              >
+                Later
+              </button>
+              <button
+                onClick={handlePickupPromptConfirm}
+                disabled={pickupPromptLoading}
+                className="px-4 py-2 bg-amber-500 hover:bg-amber-600 disabled:bg-amber-300 disabled:cursor-not-allowed text-white font-medium rounded-lg transition-colors"
+              >
+                {pickupPromptLoading ? '⏳ Marking...' : '🚚 Mark Picked Up'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Complaint Form Modal */}
       {showComplaintForm && booking && (
