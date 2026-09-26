@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { usersApi } from '@/lib/api';
+import { usersApi, bookingsApi } from '@/lib/api';
 import { User } from '@/types';
 import { Button, Input, PhoneInput } from '@/components/common';
 import { toast } from '@/lib/toast';
@@ -22,6 +22,7 @@ export default function UsersPage() {
   const [selectedRoles, setSelectedRoles] = useState<Set<string>>(new Set(['admin', 'salesman', 'customer']));
   const [sortColumn, setSortColumn] = useState<string | null>(null);
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
@@ -31,6 +32,7 @@ export default function UsersPage() {
     role: 'customer' as 'admin' | 'salesman' | 'customer',
     email: '',
     address: '',
+    password: '',
   });
 
   useEffect(() => {
@@ -82,14 +84,19 @@ export default function UsersPage() {
     try {
       if (editingUser) {
         // phone and phone_country are immutable — omit them from update
-        await usersApi.update(editingUser.id, {
+        const updateData: Record<string, any> = {
           name: formData.name,
           alternate_phone: formData.alternate_phone,
           alternate_phone_country: formData.alternate_phone_country,
           role: formData.role,
           email: formData.email,
           address: formData.address,
-        });
+        };
+        // Include password only if a new one was entered (admin/salesman only)
+        if (formData.password.trim()) {
+          updateData.password = formData.password;
+        }
+        await usersApi.update(editingUser.id, updateData);
       } else {
         await usersApi.create({
           name: formData.name,
@@ -103,10 +110,17 @@ export default function UsersPage() {
         });
       }
       await fetchUsers();
+      const passwordChanged = editingUser && formData.password.trim();
       setShowAddModal(false);
       setEditingUser(null);
       resetForm();
-      toast.success(editingUser ? 'User updated successfully' : 'User created successfully');
+      toast.success(
+        editingUser
+          ? passwordChanged
+            ? 'User updated and password changed successfully'
+            : 'User updated successfully'
+          : 'User created successfully'
+      );
     } catch (error: any) {
       const msg = error?.response?.data?.error || (editingUser ? 'Error updating user' : 'Error creating user');
       addAlert(msg);
@@ -127,6 +141,7 @@ export default function UsersPage() {
         role: fullUser.role as 'admin' | 'salesman' | 'customer',
         email: fullUser.email || '',
         address: fullUser.address || '',
+        password: '',
       });
       setShowAddModal(true);
     } catch (error) {
@@ -158,6 +173,30 @@ export default function UsersPage() {
     }
   }
 
+  async function handleDeleteBookings(id: number, userName: string) {
+    const confirmed = await confirm({
+      title: 'Delete All Bookings',
+      message: `Are you sure you want to delete ALL bookings for "${userName}"? This will permanently remove all booking data, payments, and history. This action cannot be undone.`,
+      confirmText: 'Delete All Bookings',
+      cancelText: 'Cancel',
+      confirmColor: 'red',
+      onConfirm: () => {},
+      onCancel: () => {},
+    });
+
+    if (!confirmed) return;
+
+    try {
+      const response = await bookingsApi.deleteByUser(id);
+      toast.success(response.data.message);
+    } catch (error: any) {
+      const msg = error?.response?.data?.error || 'Error deleting bookings';
+      addAlert(msg);
+    }
+  }
+
+
+
   function resetForm() {
     setFormData({
       name: '',
@@ -168,6 +207,7 @@ export default function UsersPage() {
       role: 'customer',
       email: '',
       address: '',
+      password: '',
     });
   }
 
@@ -375,6 +415,13 @@ export default function UsersPage() {
                   </th>
                   <th
                     className="px-4 py-3 text-left text-sm font-bold text-gray-700 cursor-pointer hover:bg-gray-200 transition-colors"
+                    onClick={() => handleSort('username')}
+                  >
+                    Username
+                    {getSortIcon('username')}
+                  </th>
+                  <th
+                    className="px-4 py-3 text-left text-sm font-bold text-gray-700 cursor-pointer hover:bg-gray-200 transition-colors"
                     onClick={() => handleSort('created_at')}
                   >
                     Created on
@@ -405,6 +452,9 @@ export default function UsersPage() {
                     <td className="px-4 py-4 text-sm text-gray-900">{user.name || '-'}</td>
                     <td className="px-4 py-4 text-sm text-gray-900 capitalize">{user.role || '-'}</td>
                     <td className="px-4 py-4 text-sm text-gray-900">{user.phone || '-'}</td>
+                    <td className="px-4 py-4 text-sm text-gray-900">
+                      {user.role === 'admin' || user.role === 'salesman' ? user.username || '-' : '—'}
+                    </td>
                     <td className="px-4 py-4 text-sm text-gray-900">{formatDate(user.created_at)}</td>
                     <td className="px-4 py-4 text-sm text-gray-900">{formatDate(user.updated_at)}</td>
                     <td className="px-4 py-4">
@@ -428,10 +478,31 @@ export default function UsersPage() {
                             />
                           </svg>
                         </button>
+                        {user.name?.toUpperCase().includes('TEST') && (
+                        <button
+                          onClick={() => handleDeleteBookings(user.id, user.name)}
+                          className="text-orange-600 hover:text-orange-700 transition-colors"
+                          title="Delete All Bookings"
+                        >
+                          <svg
+                            className="w-5 h-5"
+                            fill="none"
+                            stroke="currentColor"
+                            viewBox="0 0 24 24"
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              strokeWidth={2}
+                              d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"
+                            />
+                          </svg>
+                        </button>
+                        )}
                         <button
                           onClick={() => handleDelete(user.id, user.name)}
                           className="text-red-600 hover:text-red-700 transition-colors"
-                          title="Delete"
+                          title="Deactivate User"
                         >
                           <svg
                             className="w-5 h-5"
@@ -453,7 +524,7 @@ export default function UsersPage() {
                 ))}
                 {sortedUsers.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
+                    <td colSpan={8} className="px-4 py-8 text-center text-gray-500">
                       No users found
                     </td>
                   </tr>
@@ -520,6 +591,19 @@ export default function UsersPage() {
                 <p className="text-xs text-gray-400 mt-1">Username and password are auto-assigned based on phone number.</p>
               </div>
 
+              {/* Password — only shown when editing admin/salesman */}
+              {editingUser && formData.role !== 'customer' && (
+                <div>
+                  <Input
+                    label="New Password"
+                    value={formData.password}
+                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                    placeholder="Leave blank to keep current password"
+                  />
+                  <p className="text-xs text-gray-400 mt-1">Passwords are encrypted and cannot be displayed. Enter a new password only if you want to change it.</p>
+                </div>
+              )}
+
               <Input
                 label="Email"
                 type="email"
@@ -560,6 +644,7 @@ export default function UsersPage() {
           </div>
         </div>
       )}
+
       {ConfirmDialogComponent}
     </div>
   );

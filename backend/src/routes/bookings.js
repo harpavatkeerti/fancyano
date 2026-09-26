@@ -292,6 +292,23 @@ router.put('/:id/status', async (req, res) => {
   }
 });
 
+// DELETE all bookings for a user (admin only)
+router.delete('/by-user/:userId', requireRole('admin'), async (req, res) => {
+  try {
+    const result = await bookingService.deleteBookingsByUserId(parseInt(req.params.userId));
+    res.json({
+      message: `Deleted ${result.deleted_count} booking(s) for user #${req.params.userId}`,
+      deleted_count: result.deleted_count
+    });
+  } catch (error) {
+    if (error.status === 404 || error.message === 'User not found') {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    console.error('Error deleting bookings for user:', error);
+    res.status(500).json({ error: 'Failed to delete bookings for user' });
+  }
+});
+
 // DELETE booking (admin only)
 router.delete('/:id', requireRole('admin'), async (req, res) => {
   try {

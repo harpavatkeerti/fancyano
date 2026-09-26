@@ -162,9 +162,8 @@ async function createUser({
   }
 
   // Auto-set auth fields
-  const callingCode = getCallingCode(phone_country);
-  const username = `${callingCode}${phone}`;
-  const hashedPassword = await hashPassword('customer');
+  const username = phone;
+  const hashedPassword = await hashPassword(role);
 
   try {
     const result = await pool.query(

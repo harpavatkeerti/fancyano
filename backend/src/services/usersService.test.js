@@ -82,10 +82,9 @@ describe('usersService', () => {
       expect(matches).toBe(true);
     });
 
-    test('should derive username as callingCode + phone', async () => {
+    test('should derive username as phone number', async () => {
       const user = await createTestUser();
-      // US calling code is +1
-      expect(user.username).toBe(`+1${TEST_PHONE}`);
+      expect(user.username).toBe(TEST_PHONE);
     });
 
     test('should default role to customer', async () => {
@@ -439,4 +438,5 @@ describe('usersService', () => {
       expect(raw.rows[0].is_deleted).toBe(true);
     });
   });
+
 });

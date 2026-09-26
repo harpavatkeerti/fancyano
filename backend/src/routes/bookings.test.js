@@ -952,4 +952,128 @@ describe('Bookings Routes', () => {
       expect(match).toBeUndefined();
     });
   });
+
+  describe('DELETE /bookings/by-user/:userId', () => {
+    let deleteTestUserId;
+
+    beforeAll(async () => {
+      // Create a separate test user for these tests
+      const userResult = await pool.query(
+        `INSERT INTO users (name, phone, phone_country, role)
+         VALUES ('Route Delete Test User', '2222222222', 'IN', 'customer')
+         RETURNING id`
+      );
+      deleteTestUserId = userResult.rows[0].id;
+    });
+
+    afterAll(async () => {
+      await pool.query('DELETE FROM bookings WHERE user_id = $1', [deleteTestUserId]);
+      await pool.query('DELETE FROM users WHERE id = $1', [deleteTestUserId]);
+    });
+
+    afterEach(async () => {
+      await pool.query('DELETE FROM bookings WHERE user_id = $1', [deleteTestUserId]);
+    });
+
+    it('should delete all bookings for a user and return count', async () => {
+      // Create two bookings for the test user
+      await request(app)
+        .post('/bookings')
+        .send({
+          user_id: deleteTestUserId,
+          booking_date: '2027-08-01',
+          products: [{
+            id: testProductId,
+            booked_from: '2027-08-10',
+            booked_to: '2027-08-15'
+          }],
+          created_by: 'test-user'
+        });
+
+      await request(app)
+        .post('/bookings')
+        .send({
+          user_id: deleteTestUserId,
+          booking_date: '2027-09-01',
+          products: [{
+            id: testProductId,
+            booked_from: '2027-09-10',
+            booked_to: '2027-09-15'
+          }],
+          created_by: 'test-user'
+        });
+
+      // Verify 2 bookings exist
+      const before = await pool.query('SELECT id FROM bookings WHERE user_id = $1', [deleteTestUserId]);
+      expect(before.rows.length).toBe(2);
+
+      // Delete all bookings for the user
+      const response = await request(app)
+        .delete(`/bookings/by-user/${deleteTestUserId}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.deleted_count).toBe(2);
+      expect(response.body.message).toContain('Deleted 2 booking(s)');
+
+      // Verify no bookings remain
+      const after = await pool.query('SELECT id FROM bookings WHERE user_id = $1', [deleteTestUserId]);
+      expect(after.rows.length).toBe(0);
+    });
+
+    it('should return 200 with 0 count when user has no bookings', async () => {
+      const response = await request(app)
+        .delete(`/bookings/by-user/${deleteTestUserId}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.deleted_count).toBe(0);
+    });
+
+    it('should return 404 for non-existent user', async () => {
+      const response = await request(app)
+        .delete('/bookings/by-user/999999');
+
+      expect(response.status).toBe(404);
+      expect(response.body.error).toBe('User not found');
+    });
+
+    it('should cascade delete booking_products and child records', async () => {
+      // Create a booking
+      const createRes = await request(app)
+        .post('/bookings')
+        .send({
+          user_id: deleteTestUserId,
+          booking_date: '2027-10-01',
+          products: [{
+            id: testProductId,
+            booked_from: '2027-10-10',
+            booked_to: '2027-10-15'
+          }],
+          created_by: 'test-user'
+        });
+
+      const bookingId = createRes.body.id;
+
+      // Verify booking_products exist
+      const beforeBP = await pool.query(
+        'SELECT id FROM booking_products WHERE booking_id = $1', [bookingId]
+      );
+      expect(beforeBP.rows.length).toBeGreaterThan(0);
+
+      // Delete all bookings for user
+      await request(app).delete(`/bookings/by-user/${deleteTestUserId}`);
+
+      // Verify cascade: no booking_products remain
+      const afterBP = await pool.query(
+        'SELECT id FROM booking_products WHERE booking_id = $1', [bookingId]
+      );
+      expect(afterBP.rows.length).toBe(0);
+
+      // Verify cascade: no product_charges remain
+      const afterCharges = await pool.query(
+        `SELECT id FROM product_charges WHERE booking_product_id IN
+         (SELECT id FROM booking_products WHERE booking_id = $1)`, [bookingId]
+      );
+      expect(afterCharges.rows.length).toBe(0);
+    });
+  });
 });

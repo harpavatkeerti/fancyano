@@ -83,8 +83,7 @@ describe('Users Routes', () => {
       });
 
       expect(res.status).toBe(201);
-      // US calling code is +1
-      expect(res.body.username).toBe(`+1${TEST_PHONE}`);
+      expect(res.body.username).toBe(TEST_PHONE);
     });
 
     it('should create user with explicit admin role', async () => {
@@ -446,4 +445,5 @@ describe('Users Routes', () => {
       await pool.query('DELETE FROM products WHERE id = $1', [productId]);
     });
   });
+
 });

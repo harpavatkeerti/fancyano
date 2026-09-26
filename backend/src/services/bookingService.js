@@ -1275,6 +1275,58 @@ class BookingService {
   }
 
   /**
+   * Hard-delete ALL bookings for a given user and all cascaded records.
+   * Uses ON DELETE CASCADE — same mechanism as deleteBooking().
+   * @param {number} userId
+   * @returns {Promise<{deleted_count: number}>} Number of bookings deleted
+   * @throws {Error} with status 404 if user does not exist
+   */
+  async deleteBookingsByUserId(userId) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      // Verify user exists
+      const userCheck = await client.query(
+        'SELECT id, name FROM users WHERE id = $1',
+        [userId]
+      );
+      if (userCheck.rows.length === 0) {
+        await client.query('ROLLBACK');
+        const err = new Error('User not found');
+        err.status = 404;
+        throw err;
+      }
+
+      const userName = (userCheck.rows[0].name || '').toUpperCase();
+
+      // Safety guard: only allow bulk delete for test users
+      if (!userName.includes('TEST')) {
+        await client.query('ROLLBACK');
+        const err = new Error(
+          'Bulk delete is only allowed for test users. The user name must contain "TEST".'
+        );
+        err.status = 400;
+        throw err;
+      }
+
+      // ON DELETE CASCADE handles booking_products and all related records
+      const result = await client.query(
+        'DELETE FROM bookings WHERE user_id = $1',
+        [userId]
+      );
+
+      await client.query('COMMIT');
+      return { deleted_count: result.rowCount };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
    * Resolve the booking_id for a given booking_product id.
    * Used by the cancellation flow to look up default penalties.
    * @param {number} bookingProductId

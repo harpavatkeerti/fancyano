@@ -10,6 +10,7 @@ export function createBookingsApi(api: AxiosInstance) {
     update: (id: number, data: Partial<Booking>) => 
       api.put<Booking>(`/bookings/${id}`, data),
     delete: (id: number) => api.delete(`/bookings/${id}`),
+    deleteByUser: (userId: number) => api.delete<{ message: string; deleted_count: number }>(`/bookings/by-user/${userId}`),
 
     // Delayed bookings (products picked up but not returned past return date)
     getDelayed: () => api.get<Array<{

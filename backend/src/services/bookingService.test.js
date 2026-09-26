@@ -1997,4 +1997,114 @@ describe('BookingService', () => {
       ).rejects.toThrow('Cannot update transport charge for a completed or discarded order');
     });
   });
+
+  describe('deleteBookingsByUserId', () => {
+    let deleteTestUserId;
+    let nonTestUserId;
+
+    beforeAll(async () => {
+      // Create a test user (name contains "TEST" — required by safety guard)
+      const userResult = await pool.query(
+        `INSERT INTO users (name, phone, phone_country, role)
+         VALUES ('Delete TEST User', '1111111111', 'IN', 'customer')
+         RETURNING id`
+      );
+      deleteTestUserId = userResult.rows[0].id;
+
+      // Create a non-test user to verify the guard rejects it
+      const nonTestResult = await pool.query(
+        `INSERT INTO users (name, phone, phone_country, role)
+         VALUES ('Regular User', '1111111112', 'IN', 'customer')
+         RETURNING id`
+      );
+      nonTestUserId = nonTestResult.rows[0].id;
+    });
+
+    afterAll(async () => {
+      // Clean up the test users
+      await pool.query('DELETE FROM users WHERE id IN ($1, $2)', [deleteTestUserId, nonTestUserId]);
+    });
+
+    afterEach(async () => {
+      // Ensure any leftover bookings are cleaned
+      await pool.query('DELETE FROM bookings WHERE user_id = $1', [deleteTestUserId]);
+    });
+
+    test('should delete all bookings for a user with cascade cleanup', async () => {
+      // Create two bookings for the test user
+      const booking1 = await bookingService.createBooking({
+        userId: deleteTestUserId,
+        bookingDate: new Date('2027-06-01'),
+        products: [{
+          productId: testProductId1, size: 'M', quantity: 1,
+          bookedFrom: new Date('2027-06-10'), bookedTo: new Date('2027-06-15'),
+          rent: 500, securityDeposit: 1000
+        }],
+        transportCharge: 100,
+        createdBy: 'test-user'
+      });
+
+      const booking2 = await bookingService.createBooking({
+        userId: deleteTestUserId,
+        bookingDate: new Date('2027-07-01'),
+        products: [{
+          productId: testProductId2, size: 'L', quantity: 1,
+          bookedFrom: new Date('2027-07-10'), bookedTo: new Date('2027-07-15'),
+          rent: 800, securityDeposit: 1500
+        }],
+        transportCharge: 200,
+        createdBy: 'test-user'
+      });
+
+      // Verify bookings and child records exist
+      const beforeBookings = await pool.query(
+        'SELECT id FROM bookings WHERE user_id = $1', [deleteTestUserId]
+      );
+      expect(beforeBookings.rows.length).toBe(2);
+
+      const beforeProducts = await pool.query(
+        'SELECT id FROM booking_products WHERE booking_id IN ($1, $2)',
+        [booking1.booking_id, booking2.booking_id]
+      );
+      expect(beforeProducts.rows.length).toBeGreaterThan(0);
+
+      // Delete all bookings for the user
+      const result = await bookingService.deleteBookingsByUserId(deleteTestUserId);
+
+      expect(result.deleted_count).toBe(2);
+
+      // Verify no bookings remain
+      const afterBookings = await pool.query(
+        'SELECT id FROM bookings WHERE user_id = $1', [deleteTestUserId]
+      );
+      expect(afterBookings.rows.length).toBe(0);
+
+      // Verify cascade cleaned up booking_products
+      const afterProducts = await pool.query(
+        'SELECT id FROM booking_products WHERE booking_id IN ($1, $2)',
+        [booking1.booking_id, booking2.booking_id]
+      );
+      expect(afterProducts.rows.length).toBe(0);
+    });
+
+    test('should return 0 when test user has no bookings', async () => {
+      const result = await bookingService.deleteBookingsByUserId(deleteTestUserId);
+      expect(result.deleted_count).toBe(0);
+    });
+
+    test('should throw 404 for non-existent user', async () => {
+      await expect(
+        bookingService.deleteBookingsByUserId(999999)
+      ).rejects.toThrow('User not found');
+    });
+
+    test('should throw 400 for non-test user', async () => {
+      await expect(
+        bookingService.deleteBookingsByUserId(nonTestUserId)
+      ).rejects.toMatchObject({
+        status: 400,
+        message: expect.stringContaining('TEST'),
+      });
+    });
+  });
 });
