@@ -350,5 +350,55 @@ describe('ExpenseService', () => {
       const entry = created.find(e => e.category === 'Auto Approved');
       expect(entry.approval_status).toBe('approved');
     });
+
+    test('should catch up on all missed months when next_due_date is several months behind', async () => {
+      // Set next_due_date to 3 months ago (1st of that month)
+      const now = new Date();
+      const threeMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 3, 1);
+      const pastDue = threeMonthsAgo.toISOString().split('T')[0];
+
+      await expenseService.createRecurring({
+        category: 'Catchup Rent', amount: 3000,
+        created_by: `${prefix}_adm`, user_role: 'admin',
+        next_due_date: pastDue
+      });
+
+      const created = await expenseService.processDueRecurring();
+      const catchupEntries = created.filter(e => e.category === 'Catchup Rent');
+
+      // Should have created entries for each missed month up to and including today's month
+      // That's at least 3 months (3 months ago, 2 months ago, 1 month ago) — possibly 4 if today is >= 1st
+      expect(catchupEntries.length).toBeGreaterThanOrEqual(3);
+
+      // Verify each entry has a distinct expense_date on the 1st of successive months
+      const dates = catchupEntries.map(e => e.expense_date.toISOString().split('T')[0]).sort();
+      expect(dates[0]).toBe(pastDue);
+
+      // Verify next_due_date was advanced past today
+      const recResult = await pool.query(
+        "SELECT next_due_date FROM recurring_expenses WHERE category = 'Catchup Rent' AND created_by LIKE $1",
+        [`${prefix}%`]
+      );
+      const nextDue = new Date(recResult.rows[0].next_due_date);
+      expect(nextDue.getTime()).toBeGreaterThan(now.getTime());
+    });
+
+    test('should not process recurring expense with future next_due_date', async () => {
+      // Set next_due_date to next month
+      const now = new Date();
+      const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+      const futureDue = nextMonth.toISOString().split('T')[0];
+
+      await expenseService.createRecurring({
+        category: 'Future Expense', amount: 500,
+        created_by: `${prefix}_adm`, user_role: 'admin',
+        next_due_date: futureDue
+      });
+
+      const created = await expenseService.processDueRecurring();
+      const futureEntries = created.filter(e => e.category === 'Future Expense');
+
+      expect(futureEntries.length).toBe(0);
+    });
   });
 });

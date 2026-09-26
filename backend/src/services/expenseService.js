@@ -406,28 +406,41 @@ class ExpenseService {
 
     const created = [];
     for (const rec of dueResult.rows) {
-      // Create the actual expense entry — template is already approved, so entry is auto-approved
-      const expense = await this.create({
-        category: rec.category,
-        amount: rec.amount,
-        description: rec.description ? `${rec.description} (Recurring)` : `${rec.category} (Recurring)`,
-        expense_date: rec.next_due_date,
-        recorded_by: rec.created_by,
-        payment_source: rec.payment_source || 'Shop Cash',
-        // Template already passed approval_status='approved' filter (line 393),
-        // so generated entries are pre-approved — no need for re-approval each month
-        user_role: 'admin'
-      });
-      created.push(expense);
+      // Loop to catch up on all missed months (e.g., if started July 1 but first
+      // process runs Sept 17, create entries for July, August, AND September)
+      let currentDueDate = typeof rec.next_due_date === 'string'
+        ? rec.next_due_date
+        : new Date(rec.next_due_date).toISOString().split('T')[0];
 
-      // Advance next_due_date to 1st of next month
-      const dueDate = new Date(rec.next_due_date);
-      const nextMonth = new Date(dueDate.getFullYear(), dueDate.getMonth() + 1, 1);
-      const nextDue = nextMonth.toISOString().split('T')[0];
+      while (currentDueDate <= today) {
+        // Create the actual expense entry — template is already approved, so entry is auto-approved
+        const expense = await this.create({
+          category: rec.category,
+          amount: rec.amount,
+          description: rec.description ? `${rec.description} (Recurring)` : `${rec.category} (Recurring)`,
+          expense_date: currentDueDate,
+          recorded_by: rec.created_by,
+          payment_source: rec.payment_source || 'Shop Cash',
+          // Template already passed approval_status='approved' filter,
+          // so generated entries are pre-approved — no need for re-approval each month
+          user_role: 'admin'
+        });
+        created.push(expense);
+
+        // Advance to 1st of next month
+        const dueDate = new Date(currentDueDate);
+        const nextMonth = new Date(dueDate.getFullYear(), dueDate.getMonth() + 1, 1);
+        currentDueDate = nextMonth.toISOString().split('T')[0];
+      }
+
+      // Update the recurring expense with the final next_due_date
+      const lastCreatedDate = new Date(currentDueDate);
+      const prevMonth = new Date(lastCreatedDate.getFullYear(), lastCreatedDate.getMonth() - 1, 1);
+      const lastCreated = prevMonth.toISOString().split('T')[0];
 
       await pool.query(
         'UPDATE recurring_expenses SET next_due_date = $1, last_created_date = $2 WHERE id = $3',
-        [nextDue, rec.next_due_date, rec.id]
+        [currentDueDate, lastCreated, rec.id]
       );
     }
 
