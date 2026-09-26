@@ -142,3 +142,39 @@ input::placeholder, textarea::placeholder {
   animation: alertSlideDown 0.25s ease-out;
 }
 
+/* ── Print styles for Booking Details Report ──────────────────────────── */
+@media print {
+  /* Hide header */
+  header {
+    display: none !important;
+  }
+  /* Hide fixed sidebar (w-64 fixed div) */
+  div.w-64.fixed {
+    display: none !important;
+  }
+  /* Remove sidebar margin from main content */
+  main {
+    margin-left: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  /* Tailwind print:hidden utility support */
+  .print\:hidden {
+    display: none !important;
+  }
+  /* Tailwind print:block utility support */
+  .print\:block {
+    display: block !important;
+  }
+  body {
+    background: white !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  /* Card styling for print */
+  .break-inside-avoid {
+    break-inside: avoid;
+  }
+}
+

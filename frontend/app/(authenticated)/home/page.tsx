@@ -107,7 +107,7 @@ export default function SalesmanHome() {
       <div className="mb-12">
         <div className="flex items-center justify-between mb-6">
           <h2 className="text-2xl font-bold text-gray-900">Categories</h2>
-          <Link href="/products" className="flex items-center text-sm font-semibold text-red-600 hover:text-red-700">
+          <Link href={`/products?category=${encodeURIComponent(categoryFilter)}`} className="flex items-center text-sm font-semibold text-red-600 hover:text-red-700">
             See All
             <span className="ml-2 bg-red-600 text-white rounded-full w-6 h-6 flex items-center justify-center">
               →

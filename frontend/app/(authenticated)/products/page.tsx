@@ -38,7 +38,14 @@ export default function ProductsPage() {
   async function fetchBrowseCategories() {
     try {
       const response = await productCategoriesApi.getAll();
-      setBrowseCategories(response.data.categories || []);
+      const cats = response.data.categories || [];
+      setBrowseCategories(cats);
+
+      // Pre-select category tab from URL param (e.g. ?category=Women)
+      const urlCategory = searchParams?.get('category');
+      if (urlCategory && cats.some((c: ProductCategory) => c.name === urlCategory)) {
+        setSelectedCategoryTab(urlCategory);
+      }
     } catch (error) {
       console.error('Error fetching categories:', error);
     }
@@ -308,6 +315,42 @@ export default function ProductsPage() {
               </button>
             ))}
           </div>
+
+          {/* Subcategory Cards — show all types for the selected category */}
+          {selectedCategoryTab && (() => {
+            const activeCat = browseCategories.find(c => c.name === selectedCategoryTab);
+            const subcategoryTypes = activeCat?.types || [];
+            if (subcategoryTypes.length === 0) return null;
+            return (
+              <div className="mb-8">
+                <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Subcategories</h3>
+                <div className="flex gap-2 flex-wrap">
+                  {subcategoryTypes.map((type: any) => (
+                    <button
+                      key={type.id}
+                      onClick={() => setSelectedCategory(selectedCategory === type.name ? '' : type.name)}
+                      className={`px-4 py-2 text-sm font-medium rounded-lg border transition-colors ${
+                        selectedCategory === type.name
+                          ? 'bg-red-600 text-white border-red-600 shadow-sm'
+                          : 'bg-white text-gray-700 border-gray-200 hover:border-red-300 hover:bg-red-50'
+                      }`}
+                    >
+                      {type.name}
+                      {type.category_id === null && <span className="ml-1 text-xs opacity-60">(All)</span>}
+                    </button>
+                  ))}
+                  {selectedCategory && (
+                    <button
+                      onClick={() => setSelectedCategory('')}
+                      className="px-3 py-2 text-xs text-red-600 hover:text-red-700 font-medium"
+                    >
+                      ✕ Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           <h2 className="text-lg font-bold text-gray-900 mb-6">
             {selectedCategoryTab ? `${selectedCategoryTab}'s Collection` : 'All Products'} ({sortedProducts.length})
