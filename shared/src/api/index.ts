@@ -26,6 +26,8 @@ import { createPurchasesApi } from './purchases';
 import { createNotificationsApi } from './notifications';
 import { createMeasurementTemplatesApi } from './measurementTemplates';
 import { createTransportersApi } from './transporters';
+import { createCustomerMeasurementProfilesApi } from './customerMeasurementProfiles';
+import { createOwnerDrawingsApi } from './ownerDrawings';
 
 export interface Api {
   products: ReturnType<typeof createProductsApi>;
@@ -55,6 +57,8 @@ export interface Api {
   notifications: ReturnType<typeof createNotificationsApi>;
   measurementTemplates: ReturnType<typeof createMeasurementTemplatesApi>;
   transporters: ReturnType<typeof createTransportersApi>;
+  customerMeasurementProfiles: ReturnType<typeof createCustomerMeasurementProfilesApi>;
+  ownerDrawings: ReturnType<typeof createOwnerDrawingsApi>;
   client: AxiosInstance;
 }
 
@@ -89,6 +93,8 @@ export function createApi(config: ApiConfig): Api {
     notifications: createNotificationsApi(apiClient),
     measurementTemplates: createMeasurementTemplatesApi(apiClient),
     transporters: createTransportersApi(apiClient),
+    customerMeasurementProfiles: createCustomerMeasurementProfilesApi(apiClient),
+    ownerDrawings: createOwnerDrawingsApi(apiClient),
     client: apiClient,
   };
 }
@@ -120,3 +126,5 @@ export * from './purchases';
 export * from './notifications';
 export * from './measurementTemplates';
 export * from './transporters';
+export * from './customerMeasurementProfiles';
+export * from './ownerDrawings';

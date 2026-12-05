@@ -2,6 +2,7 @@
 
 import { productsApi, bookingsApi, vendorsApi, productCategoriesApi, TrackingStatus, TRACKING_STATUS_LABELS, MANUAL_TRACKING_STATUSES, Vendor, ProductCategory, ProductTypeDefinition } from '@/lib/api';
 import React, { useEffect, useState, useRef, useCallback } from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   MALE_NUMERIC_SIZES, STANDARD_SIZES, FANCY_COSTUME_SIZES,
   NO_SIZE_TYPES, sortSizes,
@@ -20,6 +21,7 @@ import { getImageUrl } from '@/lib/imageHelper';
 import { GST_REGEX, PAN_REGEX } from '@/lib/vendorValidation';
 
 export default function InventoryPage() {
+  const searchParams = useSearchParams();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const { alerts, addAlert, removeAlert, clearAlerts } = useAlerts();
@@ -39,7 +41,7 @@ export default function InventoryPage() {
   const [filterCategory, setFilterCategory] = useState('');
   const [filterSize, setFilterSize] = useState('');
   const [filterTrackingStatus, setFilterTrackingStatus] = useState<TrackingStatus[]>([]);
-  const [filterStatus, setFilterStatus] = useState<'all' | 'available' | 'archived'>('all');
+  const [filterStatus, setFilterStatus] = useState<'all' | 'available' | 'archived'>('available');
 
   // Real-time code duplicate check
   const [codeCheckStatus, setCodeCheckStatus] = useState<'idle' | 'checking' | 'taken' | 'available'>('idle');
@@ -50,6 +52,8 @@ export default function InventoryPage() {
   const codeInputRef = useRef<HTMLDivElement>(null);
   // Tracks if the typed code already belongs to a different product type
   const [codeWrongType, setCodeWrongType] = useState(false);
+  // Placeholder hint for product code when no auto-suggest is available
+  const [codePlaceholder, setCodePlaceholder] = useState('e.g. SHR-001');
   // Rent overrides UI visibility
   const [showRentOverrides, setShowRentOverrides] = useState(false);
 
@@ -95,6 +99,18 @@ export default function InventoryPage() {
     fetchProducts();
     fetchInventoryCategories();
   }, []);
+
+  // Auto-open edit modal when ?edit=<productId> is in the URL
+  useEffect(() => {
+    const editId = searchParams.get('edit');
+    if (editId && products.length > 0) {
+      const product = products.find(p => p.id === parseInt(editId));
+      if (product) {
+        handleEdit(product);
+        setShowAddModal(true);
+      }
+    }
+  }, [products, searchParams]);
 
   // Reset image index when viewing product changes
   useEffect(() => {
@@ -147,6 +163,24 @@ export default function InventoryPage() {
       setCodeCheckStatus(duplicate ? 'taken' : 'available');
     }, 400);
   }, [products]);
+
+  // Fetch next suggested product code from API when product type is selected
+  const fetchSuggestedCode = useCallback(async (typeId: number, typeName: string) => {
+    try {
+      const res = await productCategoriesApi.getNextCode(typeId, typeName);
+      const { suggested_code, default_prefix } = res.data;
+      if (suggested_code) {
+        setFormData(prev => ({ ...prev, code: suggested_code }));
+        checkCodeDuplicate(suggested_code);
+        setCodePlaceholder('e.g. SHR-001');
+      } else if (default_prefix) {
+        // No auto-suggestion available — show a hint placeholder
+        setCodePlaceholder(`e.g. ${default_prefix}000001`);
+      }
+    } catch {
+      // Silently ignore — user can still type code manually
+    }
+  }, [checkCodeDuplicate]);
 
   /** Copy shared fields from the first existing same-type product with the given code. */
   function autofillFromExistingCode(code: string, currentFormData: typeof formData) {
@@ -466,6 +500,7 @@ export default function InventoryPage() {
     setCodeCheckStatus('idle');
     setCodeDropdownOpen(false);
     setCodeWrongType(false);
+    setCodePlaceholder('e.g. SHR-001');
     setShowRentOverrides(false);
     setAddStep(1);
     if (codeCheckTimerRef.current) clearTimeout(codeCheckTimerRef.current);
@@ -551,6 +586,12 @@ export default function InventoryPage() {
       return matchesSearch && matchesProductType && matchesCategory && matchesSize && matchesTrackingStatus && matchesStatus;
     })
     .sort((a, b) => {
+      // Archived products always at bottom
+      const aArchived = a.status === 'archived';
+      const bArchived = b.status === 'archived';
+      if (aArchived && !bArchived) return 1;
+      if (!aArchived && bArchived) return -1;
+
       // Sort: out-of-house products first, then by newest product (highest id = newest)
       const aMap = a.size_tracking_map || {};
       const bMap = b.size_tracking_map || {};
@@ -1174,7 +1215,9 @@ export default function InventoryPage() {
                           key={type.id}
                           type="button"
                           onClick={() => {
-                            setFormData({ ...formData, name: type.name, available_sizes: [], rent_overrides: {} });
+                            setFormData({ ...formData, name: type.name, code: '', available_sizes: [], rent_overrides: {} });
+                            setCodeCheckStatus('idle');
+                            fetchSuggestedCode(type.id, type.name);
                           }}
                           className={`px-4 py-2.5 rounded-xl text-sm font-medium border-2 text-left transition-all duration-150 ${
                             formData.name === type.name
@@ -1198,7 +1241,7 @@ export default function InventoryPage() {
                       value={formData.code}
                       disabled={!formData.name}
                       onChange={(e) => { const newCode = e.target.value.toUpperCase(); setFormData({ ...formData, code: newCode }); checkCodeDuplicate(newCode); }}
-                      placeholder={formData.name ? 'e.g. SHR-001' : 'Select product type first'}
+                      placeholder={formData.name ? codePlaceholder : 'Select product type first'}
                       className={`w-full px-4 py-2.5 border-2 rounded-xl text-sm font-medium bg-white focus:outline-none transition-colors ${
                         !formData.name ? 'border-gray-200 text-gray-400 cursor-not-allowed bg-gray-50'
                           : codeCheckStatus === 'taken' ? 'border-red-400 focus:border-red-500 text-gray-900'
@@ -1664,8 +1707,14 @@ export default function InventoryPage() {
 
       {/* View/Watch Modal */}
       {viewingProduct && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 animate-fadeIn">
-          <div className="bg-white rounded-lg p-6 w-full max-w-lg shadow-2xl transform transition-all duration-300 animate-slideIn">
+        <div
+          className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 animate-fadeIn overflow-y-auto p-4"
+          onClick={(e) => { if (e.target === e.currentTarget) setViewingProduct(null); }}
+          onKeyDown={(e) => { if (e.key === 'Escape') setViewingProduct(null); }}
+          tabIndex={-1}
+          ref={(el) => el?.focus()}
+        >
+          <div className="bg-white rounded-lg p-6 w-full max-w-lg shadow-2xl transform transition-all duration-300 animate-slideIn max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-4">
               <h2 className="text-2xl font-bold text-gray-900">Product Details</h2>
               <button

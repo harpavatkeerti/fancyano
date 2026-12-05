@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { usersApi, bookingsApi } from '@/lib/api';
+import { usersApi } from '@/lib/api';
 import { User } from '@/types';
 import { Button, Input, PhoneInput } from '@/components/common';
 import { toast } from '@/lib/toast';
@@ -173,27 +173,6 @@ export default function UsersPage() {
     }
   }
 
-  async function handleDeleteBookings(id: number, userName: string) {
-    const confirmed = await confirm({
-      title: 'Delete All Bookings',
-      message: `Are you sure you want to delete ALL bookings for "${userName}"? This will permanently remove all booking data, payments, and history. This action cannot be undone.`,
-      confirmText: 'Delete All Bookings',
-      cancelText: 'Cancel',
-      confirmColor: 'red',
-      onConfirm: () => {},
-      onCancel: () => {},
-    });
-
-    if (!confirmed) return;
-
-    try {
-      const response = await bookingsApi.deleteByUser(id);
-      toast.success(response.data.message);
-    } catch (error: any) {
-      const msg = error?.response?.data?.error || 'Error deleting bookings';
-      addAlert(msg);
-    }
-  }
 
 
 
@@ -478,27 +457,7 @@ export default function UsersPage() {
                             />
                           </svg>
                         </button>
-                        {user.name?.toUpperCase().includes('TEST') && (
-                        <button
-                          onClick={() => handleDeleteBookings(user.id, user.name)}
-                          className="text-orange-600 hover:text-orange-700 transition-colors"
-                          title="Delete All Bookings"
-                        >
-                          <svg
-                            className="w-5 h-5"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"
-                            />
-                          </svg>
-                        </button>
-                        )}
+
                         <button
                           onClick={() => handleDelete(user.id, user.name)}
                           className="text-red-600 hover:text-red-700 transition-colors"

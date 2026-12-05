@@ -237,21 +237,27 @@ describe('ReportService', () => {
   });
 
   describe('getDeadInventory', () => {
-    test('should return dead inventory products', async () => {
+    test('should return dead inventory products with total count', async () => {
       const data = await reportService.getDeadInventory({ min_idle_days: 0 });
-      expect(Array.isArray(data)).toBe(true);
-      if (data.length > 0) {
-        expect(data[0]).toHaveProperty('product_code');
-        expect(data[0]).toHaveProperty('product_name');
-        expect(data[0]).toHaveProperty('days_idle');
-        expect(data[0]).toHaveProperty('never_booked');
+      expect(data).toHaveProperty('total_products');
+      expect(data).toHaveProperty('dead_products');
+      expect(typeof data.total_products).toBe('number');
+      expect(Array.isArray(data.dead_products)).toBe(true);
+      if (data.dead_products.length > 0) {
+        expect(data.dead_products[0]).toHaveProperty('product_code');
+        expect(data.dead_products[0]).toHaveProperty('product_name');
+        expect(data.dead_products[0]).toHaveProperty('days_idle');
+        expect(data.dead_products[0]).toHaveProperty('never_booked');
+        expect(data.dead_products[0]).toHaveProperty('missed_bookings');
+        expect(data.dead_products[0]).toHaveProperty('revenue_loss');
       }
     });
 
     test('should filter by minimum idle days', async () => {
       const data = await reportService.getDeadInventory({ min_idle_days: 9999 });
       // With a very high threshold, most products should be filtered out
-      expect(Array.isArray(data)).toBe(true);
+      expect(data).toHaveProperty('dead_products');
+      expect(Array.isArray(data.dead_products)).toBe(true);
     });
   });
 
@@ -318,15 +324,20 @@ describe('ReportService', () => {
   });
 
   describe('getSalesmanPerformance', () => {
-    test('should return salesman performance metrics', async () => {
-      const data = await reportService.getSalesmanPerformance();
-      expect(Array.isArray(data)).toBe(true);
-      if (data.length > 0) {
-        expect(data[0]).toHaveProperty('salesman');
-        expect(data[0]).toHaveProperty('bookings_created');
-        expect(data[0]).toHaveProperty('revenue_generated');
-        expect(data[0]).toHaveProperty('payments_collected');
-        expect(data[0]).toHaveProperty('cancellations');
+    test('should return salesman performance metrics with commission', async () => {
+      const result = await reportService.getSalesmanPerformance();
+      expect(result).toHaveProperty('commission_rate');
+      expect(result).toHaveProperty('items');
+      expect(typeof result.commission_rate).toBe('number');
+      expect(Array.isArray(result.items)).toBe(true);
+      if (result.items.length > 0) {
+        expect(result.items[0]).toHaveProperty('salesman');
+        expect(result.items[0]).toHaveProperty('bookings_created');
+        expect(result.items[0]).toHaveProperty('rent_revenue');
+        expect(result.items[0]).toHaveProperty('payments_collected');
+        expect(result.items[0]).toHaveProperty('cancellations');
+        expect(result.items[0]).toHaveProperty('commissionable_revenue');
+        expect(result.items[0]).toHaveProperty('commission');
       }
     });
   });
@@ -365,10 +376,10 @@ describe('ReportService', () => {
       }
     });
 
-    test('should exclude cancelled and discarded products', async () => {
+    test('should exclude cancelled, discarded, and exchanged products', async () => {
       const data = await reportService.getBookingDetails({});
       for (const row of data) {
-        expect(['cancelled', 'discarded']).not.toContain(row.product_status);
+        expect(['cancelled', 'discarded', 'exchanged']).not.toContain(row.product_status);
       }
     });
 
@@ -377,6 +388,105 @@ describe('ReportService', () => {
       for (let i = 1; i < data.length; i++) {
         expect(new Date(data[i].pickup_date).getTime())
           .toBeGreaterThanOrEqual(new Date(data[i - 1].pickup_date).getTime());
+      }
+    });
+  });
+
+  describe('getUpcomingOperations', () => {
+    test('should return pickups, returns, and overdue with correct structure', async () => {
+      const data = await reportService.getUpcomingOperations({});
+      expect(data).toHaveProperty('pickups');
+      expect(data).toHaveProperty('returns');
+      expect(data).toHaveProperty('overdue');
+
+      expect(data.pickups).toHaveProperty('count');
+      expect(data.pickups).toHaveProperty('items');
+      expect(typeof data.pickups.count).toBe('number');
+      expect(Array.isArray(data.pickups.items)).toBe(true);
+
+      expect(data.returns).toHaveProperty('count');
+      expect(data.returns).toHaveProperty('items');
+      expect(typeof data.returns.count).toBe('number');
+      expect(Array.isArray(data.returns.items)).toBe(true);
+
+      expect(data.overdue).toHaveProperty('count');
+      expect(data.overdue).toHaveProperty('items');
+      expect(typeof data.overdue.count).toBe('number');
+      expect(Array.isArray(data.overdue.items)).toBe(true);
+    });
+
+    test('should accept date parameter', async () => {
+      const data = await reportService.getUpcomingOperations({ date: '2025-01-01' });
+      expect(data).toHaveProperty('pickups');
+      expect(data).toHaveProperty('returns');
+      expect(data).toHaveProperty('overdue');
+    });
+
+    test('should accept start_date and end_date range parameters', async () => {
+      const data = await reportService.getUpcomingOperations({
+        start_date: '2025-06-01',
+        end_date: '2025-06-07',
+      });
+      expect(data).toHaveProperty('pickups');
+      expect(data).toHaveProperty('returns');
+      expect(data).toHaveProperty('overdue');
+      expect(typeof data.pickups.count).toBe('number');
+    });
+
+    test('should respect limit parameter', async () => {
+      const data = await reportService.getUpcomingOperations({ limit: 2 });
+      expect(data.pickups.items.length).toBeLessThanOrEqual(2);
+      expect(data.returns.items.length).toBeLessThanOrEqual(2);
+      expect(data.overdue.items.length).toBeLessThanOrEqual(2);
+    });
+
+    test('items should have expected fields when present', async () => {
+      const data = await reportService.getUpcomingOperations({});
+      const allItems = [...data.pickups.items, ...data.returns.items, ...data.overdue.items];
+      for (const item of allItems) {
+        expect(item).toHaveProperty('booking_product_id');
+        expect(item).toHaveProperty('booking_id');
+        expect(item).toHaveProperty('product_name');
+        expect(item).toHaveProperty('customer_name');
+        expect(item).toHaveProperty('customer_phone');
+      }
+    });
+  });
+
+  describe('getOutstandingPaymentsSummary', () => {
+    test('should return summary and items with correct structure', async () => {
+      const data = await reportService.getOutstandingPaymentsSummary();
+      expect(data).toHaveProperty('summary');
+      expect(data).toHaveProperty('items');
+      expect(data.summary).toHaveProperty('total');
+      expect(data.summary).toHaveProperty('count');
+      expect(data.summary).toHaveProperty('buckets');
+      expect(typeof data.summary.total).toBe('number');
+      expect(typeof data.summary.count).toBe('number');
+      expect(Array.isArray(data.items)).toBe(true);
+    });
+
+    test('should have aging buckets with correct shape', async () => {
+      const { summary } = await reportService.getOutstandingPaymentsSummary();
+      expect(summary.buckets).toHaveProperty('recent');
+      expect(summary.buckets).toHaveProperty('medium');
+      expect(summary.buckets).toHaveProperty('old');
+      for (const bucket of [summary.buckets.recent, summary.buckets.medium, summary.buckets.old]) {
+        expect(bucket).toHaveProperty('amount');
+        expect(bucket).toHaveProperty('count');
+        expect(typeof bucket.amount).toBe('number');
+        expect(typeof bucket.count).toBe('number');
+      }
+    });
+
+    test('items should have expected fields when present', async () => {
+      const { items } = await reportService.getOutstandingPaymentsSummary();
+      for (const item of items) {
+        expect(item).toHaveProperty('booking_id');
+        expect(item).toHaveProperty('customer_name');
+        expect(item).toHaveProperty('customer_phone');
+        expect(item).toHaveProperty('outstanding_amount');
+        expect(item).toHaveProperty('days_until_pickup');
       }
     });
   });

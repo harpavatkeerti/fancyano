@@ -521,6 +521,27 @@ describe('ProductService', () => {
       const product = await productService.archiveProduct(testProductId);
       expect(product.status).toBe('archived');
     });
+
+    it('should allow archiving when parent booking is cancelled even if booking_products status was not updated', async () => {
+      // This covers the scenario where the booking was cancelled at the booking level
+      // but the individual booking_products rows were never updated to 'cancelled'
+      const bookingResult = await pool.query(
+        `INSERT INTO bookings (user_id, booking_date, status)
+         VALUES (1, CURRENT_DATE, $1)
+         RETURNING id`,
+        ['cancelled']
+      );
+      const bookingId = bookingResult.rows[0].id;
+
+      await pool.query(
+        `INSERT INTO booking_products (booking_id, product_id, booked_from, booked_to, status, rent, security_deposit, effective_rent)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [bookingId, testProductId, '2025-01-01', '2025-01-03', 'confirmed', 10000, 5000, 10000]
+      );
+
+      const product = await productService.archiveProduct(testProductId);
+      expect(product.status).toBe('archived');
+    });
   });
 
   describe('restoreProduct', () => {

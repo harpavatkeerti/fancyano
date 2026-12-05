@@ -471,12 +471,7 @@ export default function ProductDetailPage() {
           {product.description && (
             <p className="text-gray-600 mb-6">{product.description}</p>
           )}
-          {!product.description && (
-            <p className="text-gray-600 mb-6">
-              Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor
-              incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam
-            </p>
-          )}
+
 
           {/* Size Selector — shown for sized products */}
           {product.available_sizes && product.available_sizes.length > 0 && (

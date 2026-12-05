@@ -26,6 +26,7 @@ const routePermissions = {
     '/api/bank-accounts':    ['admin'],
     '/api/purchases':        ['admin'],
     '/api/notifications':    ['admin'],
+    '/api/owner-drawings':   ['admin'],
   },
 
   // Route → route file name mapping (used by server.js to require() the right file)
@@ -61,6 +62,8 @@ const routePermissions = {
     '/api/notifications':       'notifications',
     '/api/measurement-templates':'measurementTemplates',
     '/api/transporters':         'transporters',
+    '/api/customer-measurement-profiles': 'customerMeasurementProfiles',
+    '/api/owner-drawings':       'ownerDrawings',
   }
 };
 

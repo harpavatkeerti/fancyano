@@ -2107,4 +2107,189 @@ describe('BookingService', () => {
       });
     });
   });
+
+  describe('previewBookingsByDateRange', () => {
+    let dateRangeTestUserId;
+    let createdBookingIds = [];
+
+    beforeAll(async () => {
+      const userRes = await pool.query(
+        `INSERT INTO users (name, phone, phone_country, role)
+         VALUES ('DATE RANGE TEST USER', '3333330001', 'IN', 'customer') RETURNING id`
+      );
+      dateRangeTestUserId = userRes.rows[0].id;
+    });
+
+    afterAll(async () => {
+      // Cleanup bookings first (cascade), then user
+      if (createdBookingIds.length > 0) {
+        await pool.query('DELETE FROM bookings WHERE id = ANY($1)', [createdBookingIds]);
+      }
+      await pool.query('DELETE FROM users WHERE id = $1', [dateRangeTestUserId]);
+    });
+
+    afterEach(async () => {
+      if (createdBookingIds.length > 0) {
+        await pool.query('DELETE FROM bookings WHERE id = ANY($1)', [createdBookingIds]);
+        createdBookingIds = [];
+      }
+    });
+
+    test('should return bookings within date range with terminal statuses', async () => {
+      // Create a completed booking
+      const booking = await bookingService.createBooking({
+        userId: dateRangeTestUserId,
+        bookingDate: '2025-06-15',
+        products: [{ productId: testProductId1, size: 'M', bookedFrom: '2025-06-20', bookedTo: '2025-06-25', rent: 500, securityDeposit: 1000 }],
+        createdBy: 'test'
+      });
+      createdBookingIds.push(booking.booking_id);
+
+      // Mark it as completed
+      await pool.query(`UPDATE bookings SET status = 'completed' WHERE id = $1`, [booking.booking_id]);
+
+      const result = await bookingService.previewBookingsByDateRange('2025-06-01', '2025-06-30');
+      expect(result.count).toBeGreaterThanOrEqual(1);
+      const found = result.bookings.find(b => b.id === booking.booking_id);
+      expect(found).toBeDefined();
+      expect(found.customer_name).toBe('DATE RANGE TEST USER');
+    });
+
+    test('should NOT include active (non-terminal) bookings', async () => {
+      const booking = await bookingService.createBooking({
+        userId: dateRangeTestUserId,
+        bookingDate: '2025-07-15',
+        products: [{ productId: testProductId1, size: 'M', bookedFrom: '2025-07-20', bookedTo: '2025-07-25', rent: 500, securityDeposit: 1000 }],
+        createdBy: 'test'
+      });
+      createdBookingIds.push(booking.booking_id);
+
+      // Leave as pending (default status)
+      const result = await bookingService.previewBookingsByDateRange('2025-07-01', '2025-07-31');
+      const found = result.bookings.find(b => b.id === booking.booking_id);
+      expect(found).toBeUndefined();
+    });
+
+    test('should filter by specific status', async () => {
+      const booking = await bookingService.createBooking({
+        userId: dateRangeTestUserId,
+        bookingDate: '2025-08-15',
+        products: [{ productId: testProductId1, size: 'M', bookedFrom: '2025-08-20', bookedTo: '2025-08-25', rent: 500, securityDeposit: 1000 }],
+        createdBy: 'test'
+      });
+      createdBookingIds.push(booking.booking_id);
+      await pool.query(`UPDATE bookings SET status = 'cancelled' WHERE id = $1`, [booking.booking_id]);
+
+      // Filter only completed — should NOT find cancelled booking
+      const result = await bookingService.previewBookingsByDateRange('2025-08-01', '2025-08-31', ['completed']);
+      const found = result.bookings.find(b => b.id === booking.booking_id);
+      expect(found).toBeUndefined();
+
+      // Filter only cancelled — SHOULD find it
+      const result2 = await bookingService.previewBookingsByDateRange('2025-08-01', '2025-08-31', ['cancelled']);
+      const found2 = result2.bookings.find(b => b.id === booking.booking_id);
+      expect(found2).toBeDefined();
+    });
+
+    test('should return empty for invalid status filter', async () => {
+      const result = await bookingService.previewBookingsByDateRange('2025-01-01', '2025-12-31', ['pending', 'in_progress']);
+      expect(result.bookings).toEqual([]);
+      expect(result.count).toBe(0);
+    });
+  });
+
+  describe('deleteBookingsByDateRange', () => {
+    let dateRangeDeleteUserId;
+    let createdBookingIds = [];
+
+    beforeAll(async () => {
+      const userRes = await pool.query(
+        `INSERT INTO users (name, phone, phone_country, role)
+         VALUES ('DATE RANGE DELETE TEST USER', '3333330002', 'IN', 'customer') RETURNING id`
+      );
+      dateRangeDeleteUserId = userRes.rows[0].id;
+    });
+
+    afterAll(async () => {
+      if (createdBookingIds.length > 0) {
+        await pool.query('DELETE FROM bookings WHERE id = ANY($1)', [createdBookingIds]);
+      }
+      await pool.query('DELETE FROM users WHERE id = $1', [dateRangeDeleteUserId]);
+    });
+
+    afterEach(async () => {
+      if (createdBookingIds.length > 0) {
+        await pool.query('DELETE FROM bookings WHERE id = ANY($1)', [createdBookingIds]);
+        createdBookingIds = [];
+      }
+    });
+
+    test('should delete completed bookings in date range', async () => {
+      const booking = await bookingService.createBooking({
+        userId: dateRangeDeleteUserId,
+        bookingDate: '2025-05-10',
+        products: [{ productId: testProductId1, size: 'M', bookedFrom: '2025-05-15', bookedTo: '2025-05-20', rent: 500, securityDeposit: 1000 }],
+        createdBy: 'test'
+      });
+      createdBookingIds.push(booking.booking_id);
+      await pool.query(`UPDATE bookings SET status = 'completed' WHERE id = $1`, [booking.booking_id]);
+
+      const result = await bookingService.deleteBookingsByDateRange('2025-05-01', '2025-05-31');
+      expect(result.deleted_count).toBeGreaterThanOrEqual(1);
+
+      // Verify booking is gone
+      const check = await pool.query('SELECT id FROM bookings WHERE id = $1', [booking.booking_id]);
+      expect(check.rows.length).toBe(0);
+      // Remove from tracking since it's already deleted
+      createdBookingIds = createdBookingIds.filter(id => id !== booking.booking_id);
+    });
+
+    test('should NOT delete active bookings', async () => {
+      const booking = await bookingService.createBooking({
+        userId: dateRangeDeleteUserId,
+        bookingDate: '2025-04-10',
+        products: [{ productId: testProductId1, size: 'M', bookedFrom: '2025-04-15', bookedTo: '2025-04-20', rent: 500, securityDeposit: 1000 }],
+        createdBy: 'test'
+      });
+      createdBookingIds.push(booking.booking_id);
+      // Leave as pending
+
+      const result = await bookingService.deleteBookingsByDateRange('2025-04-01', '2025-04-30');
+      // Should not delete the pending booking
+      const check = await pool.query('SELECT id FROM bookings WHERE id = $1', [booking.booking_id]);
+      expect(check.rows.length).toBe(1);
+    });
+
+    test('should cascade delete child records', async () => {
+      const booking = await bookingService.createBooking({
+        userId: dateRangeDeleteUserId,
+        bookingDate: '2025-03-10',
+        products: [{ productId: testProductId1, size: 'M', bookedFrom: '2025-03-15', bookedTo: '2025-03-20', rent: 500, securityDeposit: 1000 }],
+        createdBy: 'test'
+      });
+      createdBookingIds.push(booking.booking_id);
+      await pool.query(`UPDATE bookings SET status = 'completed' WHERE id = $1`, [booking.booking_id]);
+
+      // Verify child records exist
+      const bpBefore = await pool.query('SELECT id FROM booking_products WHERE booking_id = $1', [booking.booking_id]);
+      expect(bpBefore.rows.length).toBeGreaterThan(0);
+
+      await bookingService.deleteBookingsByDateRange('2025-03-01', '2025-03-31');
+
+      // Verify cascade
+      const bpAfter = await pool.query('SELECT id FROM booking_products WHERE booking_id = $1', [booking.booking_id]);
+      expect(bpAfter.rows.length).toBe(0);
+      createdBookingIds = createdBookingIds.filter(id => id !== booking.booking_id);
+    });
+
+    test('should return 0 for empty date range', async () => {
+      const result = await bookingService.deleteBookingsByDateRange('2020-01-01', '2020-01-31');
+      expect(result.deleted_count).toBe(0);
+    });
+
+    test('should return 0 for invalid status filter', async () => {
+      const result = await bookingService.deleteBookingsByDateRange('2025-01-01', '2025-12-31', ['pending']);
+      expect(result.deleted_count).toBe(0);
+    });
+  });
 });

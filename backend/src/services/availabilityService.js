@@ -250,9 +250,12 @@ class AvailabilityService {
   /**
    * Check if an existing booking is urgent (has tight schedule with neighbouring bookings).
    * @param {number} bookingId - Booking ID
-   * @returns {Promise<Object>} - { is_urgent: bool, reasons: string[] }
+   * @param {Object} [options] - Optional filtering
+   * @param {string} [options.windowStart] - Only check products whose dates overlap this window start (ISO date)
+   * @param {string} [options.windowEnd] - Only check products whose dates overlap this window end (ISO date)
+   * @returns {Promise<Object>} - { is_urgent: bool, reasons: string[], conflicts: [] }
    */
-  async checkTightScheduleForBooking(bookingId) {
+  async checkTightScheduleForBooking(bookingId, options = {}) {
     // Get the active products in this booking
     const productsResult = await pool.query(
       `SELECT bp.product_id, bp.size, bp.booked_from, bp.booked_to, p.code AS product_code, p.name AS product_name
@@ -276,10 +279,28 @@ class AvailabilityService {
       return { is_urgent: false, reasons: [], conflicts: [] };
     }
 
+    // If a date window is provided, only check products whose dates overlap the window
+    let productsToCheck = productsResult.rows;
+    if (options.windowStart && options.windowEnd) {
+      const winStart = new Date(options.windowStart);
+      const winEnd = new Date(options.windowEnd);
+      winStart.setHours(0, 0, 0, 0);
+      winEnd.setHours(0, 0, 0, 0);
+
+      productsToCheck = productsToCheck.filter(bp => {
+        const pFrom = new Date(bp.booked_from);
+        const pTo = new Date(bp.booked_to);
+        pFrom.setHours(0, 0, 0, 0);
+        pTo.setHours(0, 0, 0, 0);
+        // Product overlaps window if its period intersects [winStart, winEnd)
+        return pFrom < winEnd && pTo >= winStart;
+      });
+    }
+
     const reasons = [];
     const conflicts = [];
 
-    for (const bp of productsResult.rows) {
+    for (const bp of productsToCheck) {
       const nearby = await this._findNearbyBookings(
         bp.product_id, bp.size || null, bp.booked_from, bp.booked_to, bookingId
       );
@@ -316,14 +337,17 @@ class AvailabilityService {
   /**
    * Bulk check urgency for multiple bookings (used by the booking list page).
    * @param {number[]} bookingIds - Array of booking IDs
+   * @param {Object} [options] - Optional filtering (passed through to checkTightScheduleForBooking)
+   * @param {string} [options.windowStart] - Only check products whose dates overlap this window start
+   * @param {string} [options.windowEnd] - Only check products whose dates overlap this window end
    * @returns {Promise<Object>} - Map of { [bookingId]: { is_urgent, reasons, conflicts } }
    */
-  async checkTightScheduleBulk(bookingIds) {
+  async checkTightScheduleBulk(bookingIds, options = {}) {
     const result = {};
 
     for (const bookingId of bookingIds) {
       try {
-        result[bookingId] = await this.checkTightScheduleForBooking(bookingId);
+        result[bookingId] = await this.checkTightScheduleForBooking(bookingId, options);
       } catch (error) {
         result[bookingId] = { is_urgent: false, reasons: [], conflicts: [] };
       }

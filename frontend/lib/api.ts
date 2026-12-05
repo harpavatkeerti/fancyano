@@ -40,6 +40,8 @@ export const purchasesApi = api.purchases;
 export const notificationsApi = api.notifications;
 export const measurementTemplatesApi = api.measurementTemplates;
 export const transportersApi = api.transporters;
+export const customerMeasurementProfilesApi = api.customerMeasurementProfiles;
+export const ownerDrawingsApi = api.ownerDrawings;
 
 // ── Re-export types from shared ──
 export type {
@@ -64,6 +66,10 @@ export type {
   CashAdjustment,
   Transporter,
   TransportDetails,
+  CustomerMeasurementProfile,
+  CustomerMeasurementProfilesResponse,
+  OwnerDrawing,
+  OwnerDrawingSummary,
 } from '@rental/shared';
 
 export type { AvailabilityCheckRequest, AvailabilityResponse, AvailabilityConflict } from '@rental/shared';

@@ -953,6 +953,141 @@ describe('Bookings Routes', () => {
     });
   });
 
+  describe('GET /bookings/by-date-range/preview', () => {
+    let dateRangeUserId;
+
+    beforeAll(async () => {
+      const userRes = await pool.query(
+        `INSERT INTO users (name, phone, phone_country, role)
+         VALUES ('ROUTE DATE RANGE TEST USER', '4444440001', 'IN', 'customer') RETURNING id`
+      );
+      dateRangeUserId = userRes.rows[0].id;
+    });
+
+    afterAll(async () => {
+      await pool.query('DELETE FROM bookings WHERE user_id = $1', [dateRangeUserId]);
+      await pool.query('DELETE FROM users WHERE id = $1', [dateRangeUserId]);
+    });
+
+    afterEach(async () => {
+      await pool.query('DELETE FROM bookings WHERE user_id = $1', [dateRangeUserId]);
+    });
+
+    it('should return 400 if dates are missing', async () => {
+      const response = await request(app).get('/bookings/by-date-range/preview');
+      expect(response.status).toBe(400);
+      expect(response.body.error).toContain('required');
+    });
+
+    it('should return matching bookings with terminal statuses', async () => {
+      const createRes = await request(app).post('/bookings').send({
+        user_id: dateRangeUserId,
+        booking_date: '2025-09-15',
+        products: [{ id: testProductId, booked_from: '2025-09-20', booked_to: '2025-09-25' }],
+        created_by: 'test-user'
+      });
+      const bookingId = createRes.body.id;
+      await pool.query(`UPDATE bookings SET status = 'completed' WHERE id = $1`, [bookingId]);
+
+      const response = await request(app)
+        .get('/bookings/by-date-range/preview')
+        .query({ start_date: '2025-09-01', end_date: '2025-09-30' });
+
+      expect(response.status).toBe(200);
+      expect(response.body.count).toBeGreaterThanOrEqual(1);
+      const found = response.body.bookings.find(b => b.id === bookingId);
+      expect(found).toBeDefined();
+    });
+
+    it('should exclude non-terminal status bookings', async () => {
+      const createRes = await request(app).post('/bookings').send({
+        user_id: dateRangeUserId,
+        booking_date: '2025-10-15',
+        products: [{ id: testProductId, booked_from: '2025-10-20', booked_to: '2025-10-25' }],
+        created_by: 'test-user'
+      });
+      const bookingId = createRes.body.id;
+      // Leave as pending
+
+      const response = await request(app)
+        .get('/bookings/by-date-range/preview')
+        .query({ start_date: '2025-10-01', end_date: '2025-10-31' });
+
+      expect(response.status).toBe(200);
+      const found = response.body.bookings.find(b => b.id === bookingId);
+      expect(found).toBeUndefined();
+    });
+  });
+
+  describe('DELETE /bookings/by-date-range', () => {
+    let dateRangeDeleteUserId;
+
+    beforeAll(async () => {
+      const userRes = await pool.query(
+        `INSERT INTO users (name, phone, phone_country, role)
+         VALUES ('ROUTE DATE RANGE DELETE TEST', '4444440002', 'IN', 'customer') RETURNING id`
+      );
+      dateRangeDeleteUserId = userRes.rows[0].id;
+    });
+
+    afterAll(async () => {
+      await pool.query('DELETE FROM bookings WHERE user_id = $1', [dateRangeDeleteUserId]);
+      await pool.query('DELETE FROM users WHERE id = $1', [dateRangeDeleteUserId]);
+    });
+
+    afterEach(async () => {
+      await pool.query('DELETE FROM bookings WHERE user_id = $1', [dateRangeDeleteUserId]);
+    });
+
+    it('should return 400 if dates are missing', async () => {
+      const response = await request(app).delete('/bookings/by-date-range');
+      expect(response.status).toBe(400);
+      expect(response.body.error).toContain('required');
+    });
+
+    it('should delete completed bookings in date range', async () => {
+      const createRes = await request(app).post('/bookings').send({
+        user_id: dateRangeDeleteUserId,
+        booking_date: '2025-11-15',
+        products: [{ id: testProductId, booked_from: '2025-11-20', booked_to: '2025-11-25' }],
+        created_by: 'test-user'
+      });
+      const bookingId = createRes.body.id;
+      await pool.query(`UPDATE bookings SET status = 'completed' WHERE id = $1`, [bookingId]);
+
+      const response = await request(app)
+        .delete('/bookings/by-date-range')
+        .query({ start_date: '2025-11-01', end_date: '2025-11-30' });
+
+      expect(response.status).toBe(200);
+      expect(response.body.deleted_count).toBeGreaterThanOrEqual(1);
+
+      // Verify deletion
+      const check = await pool.query('SELECT id FROM bookings WHERE id = $1', [bookingId]);
+      expect(check.rows.length).toBe(0);
+    });
+
+    it('should not delete active bookings', async () => {
+      const createRes = await request(app).post('/bookings').send({
+        user_id: dateRangeDeleteUserId,
+        booking_date: '2025-12-15',
+        products: [{ id: testProductId, booked_from: '2025-12-20', booked_to: '2025-12-25' }],
+        created_by: 'test-user'
+      });
+      const bookingId = createRes.body.id;
+      // Leave as pending
+
+      const response = await request(app)
+        .delete('/bookings/by-date-range')
+        .query({ start_date: '2025-12-01', end_date: '2025-12-31' });
+
+      expect(response.status).toBe(200);
+      // Booking should still exist
+      const check = await pool.query('SELECT id FROM bookings WHERE id = $1', [bookingId]);
+      expect(check.rows.length).toBe(1);
+    });
+  });
+
   describe('DELETE /bookings/by-user/:userId', () => {
     let deleteTestUserId;
 

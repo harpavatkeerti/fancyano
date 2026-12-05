@@ -4,13 +4,26 @@ import { Booking, BookingActivityLog, PaymentSummary } from '../types';
 export function createBookingsApi(api: AxiosInstance) {
   return {
     // Basic CRUD
-    getAll: () => api.get<Booking[]>('/bookings'),
+    getAll: (params?: { search?: string }) =>
+      api.get<Booking[]>('/bookings', { params }),
     getById: (id: number) => api.get<Booking>(`/bookings/${id}`),
     create: (data: any) => api.post<Booking>('/bookings', data),
     update: (id: number, data: Partial<Booking>) => 
       api.put<Booking>(`/bookings/${id}`, data),
     delete: (id: number) => api.delete(`/bookings/${id}`),
     deleteByUser: (userId: number) => api.delete<{ message: string; deleted_count: number }>(`/bookings/by-user/${userId}`),
+    previewByDateRange: (startDate: string, endDate: string, status?: string) =>
+      api.get<{ bookings: Array<{ id: number; booking_date: string; status: string; customer_name: string; customer_phone: string; total_rent: number; product_count: number }>; count: number }>(
+        '/bookings/by-date-range/preview', { params: { start_date: startDate, end_date: endDate, ...(status ? { status } : {}) } }
+      ),
+    deleteByDateRange: (startDate: string, endDate: string, status?: string) =>
+      api.delete<{ message: string; deleted_count: number }>(
+        '/bookings/by-date-range', { params: { start_date: startDate, end_date: endDate, ...(status ? { status } : {}) } }
+      ),
+    deleteByIds: (ids: number[]) =>
+      api.post<{ message: string; deleted_count: number }>(
+        '/bookings/by-ids/delete', { ids }
+      ),
 
     // Delayed bookings (products picked up but not returned past return date)
     getDelayed: () => api.get<Array<{

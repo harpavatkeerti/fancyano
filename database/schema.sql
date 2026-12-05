@@ -71,6 +71,21 @@ CREATE TABLE IF NOT EXISTS feedback (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Customer Measurement Profiles Table
+CREATE TABLE IF NOT EXISTS customer_measurement_profiles (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    product_type_name VARCHAR(100) NOT NULL,
+    measurement_template_id INTEGER REFERENCES measurement_templates(id) ON DELETE SET NULL,
+    measurements JSONB NOT NULL,
+    source_booking_id INTEGER REFERENCES bookings(id) ON DELETE SET NULL,
+    source_booking_product_id INTEGER REFERENCES booking_products(id) ON DELETE SET NULL,
+    source_product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+    source_product_code VARCHAR(100),
+    source_product_image TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Create indexes for better performance
 CREATE INDEX IF NOT EXISTS idx_products_code ON products(code);
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
@@ -78,4 +93,7 @@ CREATE INDEX IF NOT EXISTS idx_bookings_status ON bookings(status);
 CREATE INDEX IF NOT EXISTS idx_bookings_dates ON bookings(booked_from, booked_to);
 CREATE INDEX IF NOT EXISTS idx_booking_products_booking ON booking_products(booking_id);
 CREATE INDEX IF NOT EXISTS idx_booking_products_product ON booking_products(product_id);
+CREATE INDEX IF NOT EXISTS idx_cmp_user_id ON customer_measurement_profiles(user_id);
+CREATE INDEX IF NOT EXISTS idx_cmp_user_product_type ON customer_measurement_profiles(user_id, product_type_name);
+CREATE INDEX IF NOT EXISTS idx_cmp_created_at ON customer_measurement_profiles(created_at DESC);
 

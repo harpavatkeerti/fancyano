@@ -83,13 +83,20 @@ router.get('/urgent/:bookingId', async (req, res) => {
 // POST bulk check urgency for multiple bookings
 router.post('/urgent-bulk', async (req, res) => {
   try {
-    const { booking_ids } = req.body;
+    const { booking_ids, start_date, end_date } = req.body;
 
     if (!booking_ids || !Array.isArray(booking_ids) || booking_ids.length === 0) {
       return res.status(400).json({ error: 'booking_ids array is required' });
     }
 
-    const result = await availabilityService.checkTightScheduleBulk(booking_ids);
+    // Build options — if a date window is provided, only products within that window are checked
+    const options = {};
+    if (start_date && end_date) {
+      options.windowStart = start_date;
+      options.windowEnd = end_date;
+    }
+
+    const result = await availabilityService.checkTightScheduleBulk(booking_ids, options);
     res.json(result);
   } catch (error) {
     console.error('Error checking bulk urgency:', error);

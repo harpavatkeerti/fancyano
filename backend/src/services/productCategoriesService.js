@@ -26,7 +26,7 @@ class ProductCategoriesService {
 
     // 2. Fetch all active product types (including neutral ones)
     const typeResult = await pool.query(
-      `SELECT id, name, category_id, size_type, measurement_template_id, display_order, is_active, created_at, updated_at
+      `SELECT id, name, category_id, size_type, measurement_template_id, code_prefix, display_order, is_active, created_at, updated_at
        FROM product_types
        WHERE is_active = true
        ORDER BY display_order, name`
@@ -190,7 +190,7 @@ class ProductCategoriesService {
    * @returns {Object} - Created product type row
    */
   async addType(categoryId, fields) {
-    const { name, size_type, display_order, measurement_template_id } = fields;
+    const { name, size_type, display_order, measurement_template_id, code_prefix } = fields;
 
     if (!name || !name.trim()) {
       const err = new Error('Product type name is required');
@@ -222,11 +222,25 @@ class ProductCategoriesService {
       order = maxResult.rows[0].next_order;
     }
 
+    // Check if a soft-deleted type with this name exists — reactivate it
+    const existing = await pool.query(
+      `SELECT id FROM product_types WHERE name = $1 AND category_id = $2 AND is_active = false`,
+      [name.trim(), categoryId]
+    );
+    if (existing.rows.length > 0) {
+      const reactivated = await pool.query(
+        `UPDATE product_types SET is_active = true, size_type = $1, display_order = $2, measurement_template_id = $3, code_prefix = $4, updated_at = NOW()
+         WHERE id = $5 RETURNING *`,
+        [size_type, order, measurement_template_id || null, code_prefix ? code_prefix.trim().toUpperCase() : null, existing.rows[0].id]
+      );
+      return reactivated.rows[0];
+    }
+
     const result = await pool.query(
-      `INSERT INTO product_types (name, category_id, size_type, display_order, measurement_template_id)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO product_types (name, category_id, size_type, display_order, measurement_template_id, code_prefix)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
-      [name.trim(), categoryId, size_type, order, measurement_template_id || null]
+      [name.trim(), categoryId, size_type, order, measurement_template_id || null, code_prefix ? code_prefix.trim().toUpperCase() : null]
     );
 
     return result.rows[0];
@@ -238,7 +252,7 @@ class ProductCategoriesService {
    * @returns {Object} - Created product type row
    */
   async addNeutralType(fields) {
-    const { name, size_type, display_order, measurement_template_id } = fields;
+    const { name, size_type, display_order, measurement_template_id, code_prefix } = fields;
 
     if (!name || !name.trim()) {
       const err = new Error('Product type name is required');
@@ -254,11 +268,25 @@ class ProductCategoriesService {
 
     const order = display_order ?? 90;
 
+    // Check if a soft-deleted neutral type with this name exists — reactivate it
+    const existing = await pool.query(
+      `SELECT id FROM product_types WHERE name = $1 AND category_id IS NULL AND is_active = false`,
+      [name.trim()]
+    );
+    if (existing.rows.length > 0) {
+      const reactivated = await pool.query(
+        `UPDATE product_types SET is_active = true, size_type = $1, display_order = $2, measurement_template_id = $3, code_prefix = $4, updated_at = NOW()
+         WHERE id = $5 RETURNING *`,
+        [size_type, order, measurement_template_id || null, code_prefix ? code_prefix.trim().toUpperCase() : null, existing.rows[0].id]
+      );
+      return reactivated.rows[0];
+    }
+
     const result = await pool.query(
-      `INSERT INTO product_types (name, category_id, size_type, display_order, measurement_template_id)
-       VALUES ($1, NULL, $2, $3, $4)
+      `INSERT INTO product_types (name, category_id, size_type, display_order, measurement_template_id, code_prefix)
+       VALUES ($1, NULL, $2, $3, $4, $5)
        RETURNING *`,
-      [name.trim(), size_type, order, measurement_template_id || null]
+      [name.trim(), size_type, order, measurement_template_id || null, code_prefix ? code_prefix.trim().toUpperCase() : null]
     );
 
     return result.rows[0];
@@ -271,7 +299,7 @@ class ProductCategoriesService {
    * @returns {Object} - Updated product type row
    */
   async updateType(typeId, fields) {
-    const { name, size_type, display_order, measurement_template_id } = fields;
+    const { name, size_type, display_order, measurement_template_id, code_prefix } = fields;
 
     const setClauses = [];
     const params = [];
@@ -302,6 +330,11 @@ class ProductCategoriesService {
       paramIdx++;
       setClauses.push(`measurement_template_id = $${paramIdx}`);
       params.push(measurement_template_id);
+    }
+    if (code_prefix !== undefined) {
+      paramIdx++;
+      setClauses.push(`code_prefix = $${paramIdx}`);
+      params.push(code_prefix ? code_prefix.trim().toUpperCase() : null);
     }
 
     if (setClauses.length === 0) {
@@ -359,6 +392,119 @@ class ProductCategoriesService {
       [typeId]
     );
     return { message: 'Product type deleted', productType: result.rows[0] };
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // NEXT CODE SUGGESTION
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * Get the next suggested product code for a given product type.
+   * Uses the code_prefix from product_types if set, otherwise auto-detects
+   * from existing product codes.
+   *
+   * Algorithm:
+   *   1. Look up code_prefix for the product type by ID (unique)
+   *   2. If no prefix set, detect the most common prefix from existing codes
+   *   3. Find the highest numeric suffix among codes with that prefix
+   *   4. Increment and return
+   *
+   * @param {number} typeId - The product type ID (unique identifier)
+   * @param {string} typeName - The product type name (e.g. 'Lehenga') — used to find existing product codes
+   * @returns {{ suggested_code: string|null, prefix: string|null, next_number: number|null }}
+   */
+  async getNextCode(typeId, typeName) {
+    if (!typeId && !typeName) {
+      const err = new Error('Product type ID or name is required');
+      err.status = 400;
+      throw err;
+    }
+
+    let prefix = null;
+    let resolvedTypeName = typeName;
+
+    // 1. Look up the saved code_prefix by type ID (guaranteed unique, no ambiguity)
+    if (typeId) {
+      const typeResult = await pool.query(
+        `SELECT name, code_prefix FROM product_types WHERE id = $1 AND is_active = true`,
+        [typeId]
+      );
+      if (typeResult.rows.length > 0) {
+        prefix = typeResult.rows[0].code_prefix;
+        // Use the DB name as the authoritative type name for product lookup
+        resolvedTypeName = typeResult.rows[0].name;
+      }
+    }
+
+    if (!resolvedTypeName || !resolvedTypeName.trim()) {
+      return { suggested_code: null, prefix: null, next_number: null, default_prefix: null };
+    }
+
+    // 2. If no saved prefix, auto-detect from existing product codes
+    if (!prefix) {
+      const detectResult = await pool.query(
+        `SELECT code FROM products WHERE name = $1 AND status != 'archived' ORDER BY code DESC`,
+        [resolvedTypeName.trim()]
+      );
+
+      if (detectResult.rows.length === 0) {
+        // No existing products and no prefix → return a default hint from type name
+        const defaultPrefix = resolvedTypeName.trim().substring(0, 2).toUpperCase() + '-';
+        return { suggested_code: null, prefix: null, next_number: null, default_prefix: defaultPrefix };
+      }
+
+      // Extract prefix from the most recent code (everything before the last dash + digits)
+      const codes = detectResult.rows.map(r => r.code);
+      const prefixMatch = codes[0].match(/^([A-Za-z]+-?)/);
+      if (!prefixMatch) {
+        const defaultPrefix = resolvedTypeName.trim().substring(0, 2).toUpperCase() + '-';
+        return { suggested_code: null, prefix: null, next_number: null, default_prefix: defaultPrefix };
+      }
+      prefix = prefixMatch[1];
+      // Ensure prefix ends with a separator
+      if (!prefix.endsWith('-')) prefix += '-';
+    } else {
+      // Ensure saved prefix ends with a separator
+      if (!prefix.endsWith('-')) prefix += '-';
+    }
+
+    // 3. Find the highest numeric suffix among ALL products with this prefix.
+    //    Fetch all codes and parse numerically in JS to avoid string-sort issues
+    //    (e.g. LH-00312 sorts above LH-000510 as strings, but 510 > 312 numerically).
+    const maxResult = await pool.query(
+      `SELECT code FROM products WHERE code LIKE $1`,
+      [prefix + '%']
+    );
+
+    let nextNumber = 1;
+    let padWidth = 6; // default padding
+    let highestCode = null;
+
+    if (maxResult.rows.length > 0) {
+      let maxNum = 0;
+      for (const row of maxResult.rows) {
+        const numericPart = row.code.substring(prefix.length);
+        const parsed = parseInt(numericPart, 10);
+        if (!isNaN(parsed) && parsed > maxNum) {
+          maxNum = parsed;
+          highestCode = row.code;
+        }
+      }
+      if (maxNum > 0) {
+        nextNumber = maxNum + 1;
+        const numericPart = highestCode.substring(prefix.length);
+        padWidth = Math.max(numericPart.length, String(nextNumber).length);
+      }
+    }
+
+    const suggestedCode = prefix + String(nextNumber).padStart(padWidth, '0');
+
+    return {
+      suggested_code: suggestedCode,
+      prefix: prefix,
+      next_number: nextNumber,
+      default_prefix: null,
+    };
   }
 }
 

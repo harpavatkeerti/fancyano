@@ -1,5 +1,6 @@
 const pool = require('../database/connection');
 const chargeAccountingService = require('./chargeAccountingService');
+const customerMeasurementProfilesService = require('./customerMeasurementProfilesService');
 const DiscountCalculator = require('../utils/discountCalculator');
 const { recalcBookingDateRange, checkProductAvailability } = require('../utils/bookingDateUtils');
 const { validatePhoneLength, validateBusNumber } = require('../utils/phoneUtils');
@@ -35,7 +36,8 @@ class BookingService {
         products,
         transportCharge = 0,
         createdBy,
-        discountAmount = 0
+        discountAmount = 0,
+        specialNotes = ''
       } = bookingData;
 
       // Validate required fields
@@ -63,8 +65,8 @@ class BookingService {
         `INSERT INTO bookings (
           user_id,
           booking_date, status, transport_charge, created_by,
-          booked_from, booked_to
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+          booked_from, booked_to, special_requirements
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         RETURNING id, created_at`,
         [
           userId,
@@ -73,7 +75,8 @@ class BookingService {
           transportCharge,
           createdBy,
           overallBookedFrom,
-          overallBookedTo
+          overallBookedTo,
+          specialNotes || null
         ]
       );
 
@@ -319,15 +322,34 @@ class BookingService {
       if (measurements || special_requirements) {
         const specialReqs = special_requirements ? JSON.parse(special_requirements) : {};
 
+        // Get user_id for this booking (needed for customer measurement profiles)
+        const bookingUserResult = await client.query(
+          'SELECT user_id FROM bookings WHERE id = $1',
+          [bookingId]
+        );
+        const bookingUserId = bookingUserResult.rows[0]?.user_id || null;
+
         // Get valid booking product IDs for this booking with their product info
         const bpResult = await client.query(
-          `SELECT bp.id, bp.product_id, p.name AS product_name
+          `SELECT bp.id, bp.product_id, p.name AS product_name,
+                  p.code AS product_code, p.image AS product_image
            FROM booking_products bp
            JOIN products p ON bp.product_id = p.id
            WHERE bp.booking_id = $1`,
           [bookingId]
         );
         const validBpIds = new Set(bpResult.rows.map(r => r.id));
+
+        // Build a map of bpId → product info (for profile creation)
+        const bpProductMap = new Map();
+        for (const bp of bpResult.rows) {
+          bpProductMap.set(bp.id, {
+            productId: bp.product_id,
+            productName: bp.product_name,
+            productCode: bp.product_code,
+            productImage: bp.product_image,
+          });
+        }
 
         // Build a map of bpId → measurement_template (fields + id)
         // by looking up product_name → product_types → measurement_templates
@@ -398,6 +420,24 @@ class BookingService {
                 bookingId
               ]
             );
+
+            // Save to customer_measurement_profiles for repeat customer lookup
+            if (bookingUserId && productMeasurements && typeof productMeasurements === 'object') {
+              const productInfo = bpProductMap.get(bpId);
+              if (productInfo) {
+                await customerMeasurementProfilesService.create({
+                  userId: bookingUserId,
+                  productTypeName: productInfo.productName,
+                  measurementTemplateId: templateId,
+                  measurements: productMeasurements,
+                  sourceBookingId: bookingId,
+                  sourceBookingProductId: bpId,
+                  sourceProductId: productInfo.productId,
+                  sourceProductCode: productInfo.productCode,
+                  sourceProductImage: productInfo.productImage,
+                }, client);
+              }
+            }
           }
         }
       }
@@ -887,7 +927,7 @@ class BookingService {
    * @returns {Promise<Array>} List of bookings
    */
   async getBookingsList(filters = {}) {
-    const { status, search, limit = 100, offset = 0 } = filters;
+    const { status, search, limit, offset = 0 } = filters;
 
     let query = `
       SELECT 
@@ -898,6 +938,7 @@ class BookingService {
         b.status,
         b.transport_charge,
         b.transport_paid,
+        b.special_requirements,
         b.created_by,
         b.created_at,
         json_build_object(
@@ -971,19 +1012,22 @@ class BookingService {
 
     if (search) {
       paramCount++;
-      query += ` AND (u.name ILIKE $${paramCount} OR u.phone ILIKE $${paramCount})`;
+      // Search by customer name, phone, or product code
+      query += ` AND (u.name ILIKE $${paramCount} OR u.phone ILIKE $${paramCount} OR p.code ILIKE $${paramCount})`;
       params.push(`%${search}%`);
     }
 
     query += ` GROUP BY b.id, u.id ORDER BY b.created_at DESC`;
 
-    paramCount++;
-    query += ` LIMIT $${paramCount}`;
-    params.push(limit);
+    if (limit) {
+      paramCount++;
+      query += ` LIMIT $${paramCount}`;
+      params.push(limit);
 
-    paramCount++;
-    query += ` OFFSET $${paramCount}`;
-    params.push(offset);
+      paramCount++;
+      query += ` OFFSET $${paramCount}`;
+      params.push(offset);
+    }
 
     const result = await pool.query(query, params);
     return result.rows;
@@ -1378,6 +1422,116 @@ class BookingService {
     `);
 
     return result.rows;
+  }
+
+  /**
+   * Preview bookings in a date range that are eligible for bulk deletion.
+   * Only bookings with terminal statuses (completed, cancelled, discarded) are included.
+   * @param {string} startDate - Start of date range (booking_date >= startDate)
+   * @param {string} endDate - End of date range (booking_date <= endDate)
+   * @param {string[]} [statusFilter] - Optional subset of allowed statuses to filter by
+   * @returns {Promise<{bookings: Array, count: number}>}
+   */
+  async previewBookingsByDateRange(startDate, endDate, statusFilter) {
+    const allowedStatuses = ['completed', 'cancelled', 'discarded'];
+    const statuses = statusFilter && statusFilter.length > 0
+      ? statusFilter.filter(s => allowedStatuses.includes(s))
+      : allowedStatuses;
+
+    if (statuses.length === 0) {
+      return { bookings: [], count: 0 };
+    }
+
+    const result = await pool.query(
+      `SELECT b.id, b.booking_date, b.status, b.booked_from, b.booked_to,
+              u.name AS customer_name, u.phone AS customer_phone,
+              (SELECT COALESCE(SUM(bp.effective_rent), 0) FROM booking_products bp WHERE bp.booking_id = b.id) AS total_rent,
+              (SELECT COUNT(*) FROM booking_products bp WHERE bp.booking_id = b.id) AS product_count
+       FROM bookings b
+       LEFT JOIN users u ON b.user_id = u.id
+       WHERE b.booking_date >= $1::date
+         AND b.booking_date <= $2::date
+         AND b.status = ANY($3)
+       ORDER BY b.booking_date ASC`,
+      [startDate, endDate, statuses]
+    );
+
+    return { bookings: result.rows, count: result.rows.length };
+  }
+
+  /**
+   * Hard-delete all bookings within a date range that have terminal statuses.
+   * Uses ON DELETE CASCADE — same mechanism as deleteBooking().
+   * @param {string} startDate - Start of date range
+   * @param {string} endDate - End of date range
+   * @param {string[]} [statusFilter] - Optional subset of ['completed','cancelled','discarded']
+   * @returns {Promise<{deleted_count: number}>}
+   */
+  async deleteBookingsByDateRange(startDate, endDate, statusFilter) {
+    const allowedStatuses = ['completed', 'cancelled', 'discarded'];
+    const statuses = statusFilter && statusFilter.length > 0
+      ? statusFilter.filter(s => allowedStatuses.includes(s))
+      : allowedStatuses;
+
+    if (statuses.length === 0) {
+      return { deleted_count: 0 };
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const result = await client.query(
+        `DELETE FROM bookings
+         WHERE booking_date >= $1::date
+           AND booking_date <= $2::date
+           AND status = ANY($3)`,
+        [startDate, endDate, statuses]
+      );
+
+      await client.query('COMMIT');
+      return { deleted_count: result.rowCount };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Hard-delete specific bookings by their IDs.
+   * Only bookings with terminal statuses (completed, cancelled, discarded) can be deleted.
+   * Uses ON DELETE CASCADE — same mechanism as deleteBooking().
+   * @param {number[]} bookingIds - Array of booking IDs to delete
+   * @returns {Promise<{deleted_count: number}>}
+   */
+  async deleteBookingsByIds(bookingIds) {
+    if (!Array.isArray(bookingIds) || bookingIds.length === 0) {
+      return { deleted_count: 0 };
+    }
+
+    const allowedStatuses = ['completed', 'cancelled', 'discarded'];
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const result = await client.query(
+        `DELETE FROM bookings
+         WHERE id = ANY($1::int[])
+           AND status = ANY($2)`,
+        [bookingIds, allowedStatuses]
+      );
+
+      await client.query('COMMIT');
+      return { deleted_count: result.rowCount };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 }
 

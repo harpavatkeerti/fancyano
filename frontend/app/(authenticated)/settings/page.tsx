@@ -54,7 +54,8 @@ export default function SettingsPage() {
 
 
 
-
+  // Commission rate
+  const [commissionRate, setCommissionRate] = useState<string>('5');
 
   // Late fee policy (from rental_policies table)
   const [lateFeePolicy, setLateFeePolicy] = useState<any>(null);
@@ -69,7 +70,8 @@ export default function SettingsPage() {
   const [showAddTypeForm, setShowAddTypeForm] = useState<number | null>(null);
   const [newTypeName, setNewTypeName] = useState('');
   const [newTypeSizeType, setNewTypeSizeType] = useState('standard');
-  const [editingType, setEditingType] = useState<{ id: number; name: string; size_type: string; measurement_template_id: number | null } | null>(null);
+  const [newTypeCodePrefix, setNewTypeCodePrefix] = useState('');
+  const [editingType, setEditingType] = useState<{ id: number; name: string; size_type: string; measurement_template_id: number | null; code_prefix: string } | null>(null);
 
   // ── Measurement Templates state ────────────────────────────────────────────
   const [measurementTemplates, setMeasurementTemplates] = useState<MeasurementTemplate[]>([]);
@@ -162,6 +164,14 @@ export default function SettingsPage() {
         const permData = await settingsApi.getByKey('salesman_permissions');
         if (permData.data?.setting_value) {
           setSalesmanPermissions(JSON.parse(permData.data.setting_value));
+        }
+      } catch { }
+
+      // Fetch commission rate
+      try {
+        const commData = await settingsApi.getByKey('salesman_commission_rate');
+        if (commData.data?.setting_value) {
+          setCommissionRate(commData.data.setting_value);
         }
       } catch { }
 
@@ -263,10 +273,12 @@ export default function SettingsPage() {
         name: newTypeName.trim(),
         size_type: newTypeSizeType,
         measurement_template_id: newTypeMeasurementTemplateId,
+        code_prefix: newTypeCodePrefix.trim() || null,
       });
       toast.success(`Product type "${newTypeName.trim()}" added`);
       setNewTypeName('');
       setNewTypeSizeType('standard');
+      setNewTypeCodePrefix('');
       setNewTypeMeasurementTemplateId(null);
       setShowAddTypeForm(null);
       fetchCategories();
@@ -282,6 +294,7 @@ export default function SettingsPage() {
         name: editingType.name.trim(),
         size_type: editingType.size_type,
         measurement_template_id: editingType.measurement_template_id,
+        code_prefix: editingType.code_prefix.trim() || null,
       });
       toast.success('Product type updated');
       setEditingType(null);
@@ -535,6 +548,13 @@ export default function SettingsPage() {
           type: 'json',
           category: 'permissions',
           description: 'Salesman permissions settings',
+        },
+        {
+          key: 'salesman_commission_rate',
+          value: commissionRate,
+          type: 'number',
+          category: 'billing',
+          description: 'Salesman commission rate (%) applied on effective rent of fulfilled products',
         },
 
       ];
@@ -811,6 +831,14 @@ export default function SettingsPage() {
                                     <option key={t.id} value={t.id}>{t.name}</option>
                                   ))}
                                 </select>
+                                <input
+                                  type="text"
+                                  value={editingType.code_prefix}
+                                  onChange={(e) => setEditingType({ ...editingType, code_prefix: e.target.value.toUpperCase() })}
+                                  placeholder="Prefix (e.g. LH)"
+                                  className="px-2 py-1 border border-gray-300 rounded text-sm w-24 focus:outline-none focus:ring-2 focus:ring-red-500 font-mono"
+                                  maxLength={10}
+                                />
                                 <button onClick={() => handleUpdateType(type.id)} className="text-green-600 hover:text-green-700 text-sm font-medium">Save</button>
                                 <button onClick={() => setEditingType(null)} className="text-gray-500 hover:text-gray-700 text-sm">Cancel</button>
                               </div>
@@ -819,6 +847,11 @@ export default function SettingsPage() {
                                 <div className="flex items-center gap-3">
                                   <span className="text-sm font-medium text-gray-800">{type.name}</span>
                                   <span className="text-xs text-gray-500 bg-blue-50 px-2 py-0.5 rounded">{getSizeTypeLabel(type.size_type)}</span>
+                                  {type.code_prefix && (
+                                    <span className="text-xs text-orange-600 bg-orange-50 px-2 py-0.5 rounded font-mono">
+                                      {type.code_prefix}-
+                                    </span>
+                                  )}
                                   {type.measurement_template_id && (
                                     <span className="text-xs text-purple-600 bg-purple-50 px-2 py-0.5 rounded">
                                       📏 {measurementTemplates.find(t => t.id === type.measurement_template_id)?.name || 'Template'}
@@ -827,7 +860,7 @@ export default function SettingsPage() {
                                 </div>
                                 <div className="flex items-center gap-2">
                                   <button
-                                    onClick={() => setEditingType({ id: type.id, name: type.name, size_type: type.size_type, measurement_template_id: type.measurement_template_id ?? null })}
+                                    onClick={() => setEditingType({ id: type.id, name: type.name, size_type: type.size_type, measurement_template_id: type.measurement_template_id ?? null, code_prefix: type.code_prefix || '' })}
                                     className="text-blue-600 hover:text-blue-700 text-xs"
                                   >
                                     Edit
@@ -862,13 +895,13 @@ export default function SettingsPage() {
                       {/* Add product type form */}
                       {showAddTypeForm === cat.id ? (
                         <div className="mt-3 p-3 bg-gray-50 rounded-lg border border-gray-200">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <input
                               type="text"
                               value={newTypeName}
                               onChange={(e) => setNewTypeName(e.target.value)}
-                              placeholder="Product type name (e.g. Designer Lehenga)"
-                              className="flex-1 px-2 py-1.5 border border-gray-300 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                              placeholder="Type name"
+                              className="w-48 px-2 py-1.5 border border-gray-300 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
                               autoFocus
                               onKeyDown={(e) => e.key === 'Enter' && handleAddType(cat.id)}
                             />
@@ -887,11 +920,19 @@ export default function SettingsPage() {
                               onChange={(e) => setNewTypeMeasurementTemplateId(e.target.value ? parseInt(e.target.value) : null)}
                               className="px-2 py-1.5 border border-gray-300 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
                             >
-                              <option value="">No Measurement Template</option>
+                              <option value="">No Template</option>
                               {measurementTemplates.map(t => (
                                 <option key={t.id} value={t.id}>{t.name}</option>
                               ))}
                             </select>
+                            <input
+                              type="text"
+                              value={newTypeCodePrefix}
+                              onChange={(e) => setNewTypeCodePrefix(e.target.value.toUpperCase())}
+                              placeholder="Prefix (optional)"
+                              className="w-28 px-2 py-1.5 border border-gray-300 rounded text-sm focus:outline-none focus:ring-2 focus:ring-red-500 font-mono"
+                              maxLength={10}
+                            />
                             <button
                               onClick={() => handleAddType(cat.id)}
                               disabled={!newTypeName.trim()}
@@ -900,7 +941,7 @@ export default function SettingsPage() {
                               Add
                             </button>
                             <button
-                              onClick={() => { setShowAddTypeForm(null); setNewTypeName(''); setNewTypeMeasurementTemplateId(null); }}
+                              onClick={() => { setShowAddTypeForm(null); setNewTypeName(''); setNewTypeCodePrefix(''); setNewTypeMeasurementTemplateId(null); }}
                               className="px-3 py-1.5 bg-white border border-gray-300 text-gray-700 text-sm rounded hover:bg-gray-50 transition-colors"
                             >
                               Cancel
@@ -1306,6 +1347,28 @@ export default function SettingsPage() {
               ))}
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Salesman Commission Rate */}
+      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
+        <h2 className="text-xl font-semibold text-gray-800 mb-1">Salesman Commission</h2>
+        <p className="text-sm text-gray-500 mb-4">Commission rate applied on effective rent of fulfilled products (picked up / completed)</p>
+        <div className="flex items-center gap-3">
+          <label className="text-sm font-medium text-gray-700">Commission Rate</label>
+          <div className="relative w-24">
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="0.5"
+              value={commissionRate}
+              onChange={e => setCommissionRate(e.target.value)}
+              className="w-full px-3 py-2 pr-8 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+            />
+            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-gray-400 font-medium">%</span>
+          </div>
+          <span className="text-xs text-gray-400">Applied on effective rent of in_progress / completed products</span>
         </div>
       </div>
 

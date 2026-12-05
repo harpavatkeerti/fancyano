@@ -292,6 +292,36 @@ class ProductLifecycleService {
       // new products carry the real dates, so the booking window reflects them.
       await recalcBookingDateRange(oldBookingProduct.booking_id, client);
 
+      // ── Gather measurement data for the frontend measurement step ──────
+      // Fetch old product measurements + special_requirements (for "keep same" option)
+      const oldMeasurementData = await client.query(
+        `SELECT bp.measurements, bp.special_requirements
+         FROM booking_products bp WHERE bp.id = $1`,
+        [bookingProductId]
+      );
+      const originalMeasurements = oldMeasurementData.rows[0]?.measurements || null;
+      const originalSpecialRequirements = oldMeasurementData.rows[0]?.special_requirements || null;
+
+      // Fetch new booking products with their measurement template fields and product info
+      const newProductsData = await client.query(
+        `SELECT bp.id AS booking_product_id,
+                bp.product_id,
+                bp.booked_from,
+                bp.booked_to,
+                bp.size,
+                p.name AS product_name,
+                p.code AS product_code,
+                p.image AS product_image,
+                mt.fields AS measurement_template_fields
+         FROM booking_products bp
+         JOIN products p ON bp.product_id = p.id
+         LEFT JOIN product_types pt ON pt.name = p.name AND pt.is_active = true
+           AND (pt.category_id = p.category_id OR (pt.category_id IS NULL AND p.category_id IS NULL))
+         LEFT JOIN measurement_templates mt ON mt.id = COALESCE(bp.measurement_template_id, pt.measurement_template_id)
+         WHERE bp.id = ANY($1)`,
+        [newBookingProductIds]
+      );
+
       await client.query('COMMIT');
 
       return {
@@ -300,7 +330,23 @@ class ProductLifecycleService {
         exchange_penalty: penaltyResult.amount,
         downgrade_penalty: downgradePenalty,
         total_penalty: penaltyResult.amount + downgradePenalty,
-        payment: paymentResult
+        payment: paymentResult,
+        // Measurement data for post-exchange measurement step
+        measurement_data: {
+          original_measurements: originalMeasurements,
+          original_special_requirements: originalSpecialRequirements,
+          new_products: newProductsData.rows.map(row => ({
+            booking_product_id: row.booking_product_id,
+            product_id: row.product_id,
+            booked_from: row.booked_from,
+            booked_to: row.booked_to,
+            size: row.size,
+            product_name: row.product_name,
+            product_code: row.product_code,
+            product_image: row.product_image,
+            measurement_template_fields: row.measurement_template_fields,
+          })),
+        },
       };
     } catch (error) {
       await client.query('ROLLBACK');

@@ -63,6 +63,60 @@ router.get('/ledger/summary', requireRole('admin'), async (req, res) => {
 });
 
 // ──────────────────────────────────────────────────────────────────────────
+// MODULE 1b: Shop Cash Ledger
+// ──────────────────────────────────────────────────────────────────────────
+
+// GET /reports/cash-ledger — Chronological cash ledger with running balance
+router.get('/cash-ledger', requireRole('admin'), async (req, res) => {
+  try {
+    const { start_date, end_date } = req.query;
+    const ledger = await reportService.getCashLedger({ start_date, end_date });
+    res.json(ledger);
+  } catch (error) {
+    console.error('Error fetching cash ledger:', error);
+    res.status(500).json({ error: 'Failed to fetch cash ledger' });
+  }
+});
+
+// PUT /reports/cash-ledger/opening-balance — Set/update the opening cash balance
+router.put('/cash-ledger/opening-balance', requireRole('admin'), async (req, res) => {
+  try {
+    const { amount } = req.body;
+    if (amount == null || isNaN(Number(amount))) {
+      return res.status(400).json({ error: 'amount is required and must be a number' });
+    }
+
+    const value = JSON.stringify({
+      amount: Math.round(Number(amount)),
+      set_date: new Date().toISOString().split('T')[0],
+      set_by: req.user.name || req.user.id || 'admin',
+    });
+
+    // Upsert: update if exists, create if not
+    const existing = await settingsService.getByKey('cash_opening_balance');
+    let setting;
+    if (existing) {
+      setting = await settingsService.update('cash_opening_balance', {
+        setting_value: value,
+        description: 'Opening cash balance for the shop cash ledger',
+      });
+    } else {
+      setting = await settingsService.create({
+        setting_key: 'cash_opening_balance',
+        setting_value: value,
+        setting_type: 'json',
+        description: 'Opening cash balance for the shop cash ledger',
+        category: 'financial',
+      });
+    }
+    res.json(setting);
+  } catch (error) {
+    console.error('Error setting opening balance:', error);
+    res.status(500).json({ error: 'Failed to set opening balance' });
+  }
+});
+
+// ──────────────────────────────────────────────────────────────────────────
 // MODULE 2: Rental Collection
 // ──────────────────────────────────────────────────────────────────────────
 
@@ -145,10 +199,11 @@ router.get('/charges/summary', requireRole('admin'), async (req, res) => {
 // GET /reports/dead-inventory — Products not booked recently
 router.get('/dead-inventory', requireRole('admin'), async (req, res) => {
   try {
-    const { min_idle_days, never_booked_only } = req.query;
+    const { min_idle_days, never_booked_only, lookback_months } = req.query;
     const data = await reportService.getDeadInventory({
       min_idle_days: parseInt(min_idle_days) || 30,
-      never_booked_only: never_booked_only === 'true'
+      never_booked_only: never_booked_only === 'true',
+      lookback_months: parseInt(lookback_months) || 12
     });
     res.json(data);
   } catch (error) {
@@ -191,9 +246,11 @@ router.get('/security-deposits/outstanding', requireRole('admin'), async (req, r
 // GET /reports/customers — Top customers
 router.get('/customers', requireRole('admin'), async (req, res) => {
   try {
-    const { limit } = req.query;
+    const { limit, start_date, end_date } = req.query;
     const data = await reportService.getCustomerReport({
-      limit: parseInt(limit) || 50
+      limit: parseInt(limit) || 50,
+      start_date,
+      end_date,
     });
     res.json(data);
   } catch (error) {
@@ -213,6 +270,34 @@ router.get('/customers/outstanding', requireRole('admin'), async (req, res) => {
   }
 });
 
+// GET /reports/outstanding-payments — Outstanding rent payments with aging buckets
+router.get('/outstanding-payments', requireRole('admin'), async (req, res) => {
+  try {
+    const { start_date, end_date, bucket } = req.query;
+    const data = await reportService.getOutstandingPaymentsSummary({ start_date, end_date, bucket });
+    res.json(data);
+  } catch (error) {
+    console.error('Error fetching outstanding payments:', error);
+    res.status(500).json({ error: 'Failed to fetch outstanding payments' });
+  }
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+// MODULE 14: Sub-Category Revenue Breakdown
+// ──────────────────────────────────────────────────────────────────────────
+
+// GET /reports/sub-category-revenue — Revenue grouped by product type/category
+router.get('/sub-category-revenue', requireRole('admin'), async (req, res) => {
+  try {
+    const { start_date, end_date } = req.query;
+    const data = await reportService.getSubCategoryRevenue({ start_date, end_date });
+    res.json(data);
+  } catch (error) {
+    console.error('Error fetching sub-category revenue:', error);
+    res.status(500).json({ error: 'Failed to fetch sub-category revenue' });
+  }
+});
+
 // ──────────────────────────────────────────────────────────────────────────
 // MODULE 12: Salesman Performance
 // ──────────────────────────────────────────────────────────────────────────
@@ -221,13 +306,55 @@ router.get('/customers/outstanding', requireRole('admin'), async (req, res) => {
 // Accessible by admin always, by salesman only if setting is enabled
 router.get('/salesman-performance', checkSalesmanReportAccess, async (req, res) => {
   try {
+    const { start_date, end_date } = req.query;
     const data = await reportService.getSalesmanPerformance({
-      salesman_name: req.user.role === 'salesman' ? req.user.name : undefined
+      salesman_name: req.user.role === 'salesman' ? req.user.name : undefined,
+      start_date,
+      end_date,
     });
     res.json(data);
   } catch (error) {
     console.error('Error fetching salesman performance:', error);
     res.status(500).json({ error: 'Failed to fetch salesman performance' });
+  }
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+// MODULE 12b: Inventory Utilization
+// ──────────────────────────────────────────────────────────────────────────
+
+// GET /reports/inventory-utilization — Current utilization metrics
+router.get('/inventory-utilization', requireRole('admin'), async (req, res) => {
+  try {
+    const { start_date, end_date } = req.query;
+    const data = await reportService.getInventoryUtilization({ start_date, end_date });
+    res.json(data);
+  } catch (error) {
+    console.error('Error fetching inventory utilization:', error);
+    res.status(500).json({ error: 'Failed to fetch inventory utilization' });
+  }
+});
+
+// GET /reports/exchange-cancellation-analytics — Exchange & Cancellation metrics
+router.get('/exchange-cancellation-analytics', requireRole('admin'), async (req, res) => {
+  try {
+    const { start_date, end_date } = req.query;
+    const data = await reportService.getExchangeCancellationAnalytics({ start_date, end_date });
+    res.json(data);
+  } catch (error) {
+    console.error('Error fetching exchange/cancellation analytics:', error);
+    res.status(500).json({ error: 'Failed to fetch analytics' });
+  }
+});
+
+// GET /reports/seasonal-demand — Seasonal demand forecasting
+router.get('/seasonal-demand', requireRole('admin'), async (req, res) => {
+  try {
+    const data = await reportService.getSeasonalDemand();
+    res.json(data);
+  } catch (error) {
+    console.error('Error fetching seasonal demand:', error);
+    res.status(500).json({ error: 'Failed to fetch seasonal demand data' });
   }
 });
 
@@ -262,6 +389,27 @@ router.get('/booking-details', requireRole('admin'), async (req, res) => {
   } catch (error) {
     console.error('Error fetching booking details report:', error);
     res.status(500).json({ error: 'Failed to fetch booking details report' });
+  }
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+// MODULE 8B: Upcoming Pickups & Returns
+// ──────────────────────────────────────────────────────────────────────────
+
+// GET /reports/upcoming-operations — Today's pickups, returns, and overdue items
+router.get('/upcoming-operations', checkSalesmanReportAccess, async (req, res) => {
+  try {
+    const { date, start_date, end_date, limit } = req.query;
+    const data = await reportService.getUpcomingOperations({
+      date,
+      start_date,
+      end_date,
+      limit: limit ? parseInt(limit) : undefined,
+    });
+    res.json(data);
+  } catch (error) {
+    console.error('Error fetching upcoming operations:', error);
+    res.status(500).json({ error: 'Failed to fetch upcoming operations' });
   }
 });
 
@@ -445,6 +593,39 @@ router.post('/share/whatsapp', requireRole('admin'), async (req, res) => {
     if (error.status === 400) return res.status(400).json({ error: error.message });
     console.error('Error generating WhatsApp share URL:', error);
     res.status(500).json({ error: 'Failed to generate report for sharing' });
+  }
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+// CATEGORY BOOKINGS (Dashboard Widget)
+// ──────────────────────────────────────────────────────────────────────────
+
+// GET /reports/category-bookings — Booking counts by product sub-category
+router.get('/category-bookings', requireRole('admin'), async (req, res) => {
+  try {
+    const { days, category } = req.query;
+    const data = await reportService.getCategoryBookings({
+      days: days ? parseInt(days) : 7,
+      category: category || null,
+    });
+    res.json(data);
+  } catch (error) {
+    console.error('Error fetching category bookings:', error);
+    res.status(500).json({ error: 'Failed to fetch category bookings' });
+  }
+});
+
+// GET /reports/dashboard-rental-trend — Daily rental collection for dashboard chart
+router.get('/dashboard-rental-trend', requireRole('admin'), async (req, res) => {
+  try {
+    const { days } = req.query;
+    const data = await reportService.getDashboardRentalTrend({
+      days: days ? parseInt(days) : 7,
+    });
+    res.json(data);
+  } catch (error) {
+    console.error('Error fetching dashboard rental trend:', error);
+    res.status(500).json({ error: 'Failed to fetch rental trend' });
   }
 });
 

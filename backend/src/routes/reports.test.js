@@ -123,7 +123,9 @@ describe('Reports Routes', () => {
     test('should return dead inventory report', async () => {
       const response = await request(app).get('/reports/dead-inventory?min_idle_days=0');
       expect(response.status).toBe(200);
-      expect(Array.isArray(response.body)).toBe(true);
+      expect(response.body).toHaveProperty('total_products');
+      expect(response.body).toHaveProperty('dead_products');
+      expect(Array.isArray(response.body.dead_products)).toBe(true);
     });
   });
 
@@ -177,7 +179,8 @@ describe('Reports Routes', () => {
     test('should return salesman performance for admin', async () => {
       const response = await request(app).get('/reports/salesman-performance');
       expect(response.status).toBe(200);
-      expect(Array.isArray(response.body)).toBe(true);
+      expect(response.body).toHaveProperty('commission_rate');
+      expect(Array.isArray(response.body.items)).toBe(true);
     });
 
     test('should return 403 for salesman when setting is disabled', async () => {
@@ -264,6 +267,57 @@ describe('Reports Routes', () => {
 
     test('should return 403 for salesman', async () => {
       const response = await request(salesmanApp).get('/reports/booking-details');
+      expect(response.status).toBe(403);
+    });
+  });
+
+  // ── Upcoming Operations ──
+  describe('GET /reports/upcoming-operations', () => {
+    test('should return operations data with correct structure', async () => {
+      const response = await request(app).get('/reports/upcoming-operations');
+      expect(response.status).toBe(200);
+      expect(response.body).toHaveProperty('pickups');
+      expect(response.body).toHaveProperty('returns');
+      expect(response.body).toHaveProperty('overdue');
+      expect(response.body.pickups).toHaveProperty('count');
+      expect(response.body.pickups).toHaveProperty('items');
+      expect(Array.isArray(response.body.pickups.items)).toBe(true);
+    });
+
+    test('should accept date and limit query params', async () => {
+      const response = await request(app)
+        .get('/reports/upcoming-operations')
+        .query({ date: '2025-06-15', limit: 3 });
+      expect(response.status).toBe(200);
+      expect(response.body.pickups.items.length).toBeLessThanOrEqual(3);
+      expect(response.body.returns.items.length).toBeLessThanOrEqual(3);
+      expect(response.body.overdue.items.length).toBeLessThanOrEqual(3);
+    });
+
+    test('should accept start_date and end_date range params', async () => {
+      const response = await request(app)
+        .get('/reports/upcoming-operations')
+        .query({ start_date: '2025-06-01', end_date: '2025-06-07' });
+      expect(response.status).toBe(200);
+      expect(response.body).toHaveProperty('pickups');
+      expect(response.body).toHaveProperty('returns');
+      expect(response.body).toHaveProperty('overdue');
+    });
+  });
+
+  // ── Outstanding Payments ──
+  describe('GET /reports/outstanding-payments', () => {
+    test('should return summary and items for admin', async () => {
+      const response = await request(app).get('/reports/outstanding-payments');
+      expect(response.status).toBe(200);
+      expect(response.body).toHaveProperty('summary');
+      expect(response.body).toHaveProperty('items');
+      expect(response.body.summary).toHaveProperty('total');
+      expect(response.body.summary).toHaveProperty('buckets');
+    });
+
+    test('should return 403 for salesman', async () => {
+      const response = await request(salesmanApp).get('/reports/outstanding-payments');
       expect(response.status).toBe(403);
     });
   });

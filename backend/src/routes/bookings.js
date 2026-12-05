@@ -84,7 +84,8 @@ router.post('/', async (req, res) => {
       products,
       transport_charge = 0,
       created_by,
-      discount_amount = 0
+      discount_amount = 0,
+      special_notes = ''
     } = req.body;
 
     // Validate required fields
@@ -147,7 +148,8 @@ router.post('/', async (req, res) => {
       products: transformedProducts,
       transportCharge: transport_charge,
       createdBy: created_by,
-      discountAmount: Math.floor(parseInt(discount_amount) || 0)
+      discountAmount: Math.floor(parseInt(discount_amount) || 0),
+      specialNotes: special_notes || ''
     });
 
     // Fetch complete booking details to return
@@ -289,6 +291,63 @@ router.put('/:id/status', async (req, res) => {
     }
     console.error('Error updating booking status:', error);
     res.status(500).json({ error: 'Failed to update booking status' });
+  }
+});
+
+// GET preview of bookings to be deleted by date range (admin only)
+router.get('/by-date-range/preview', requireRole('admin'), async (req, res) => {
+  try {
+    const { start_date, end_date, status } = req.query;
+    if (!start_date || !end_date) {
+      return res.status(400).json({ error: 'start_date and end_date are required' });
+    }
+    const statusFilter = status ? status.split(',') : undefined;
+    const result = await bookingService.previewBookingsByDateRange(start_date, end_date, statusFilter);
+    res.json(result);
+  } catch (error) {
+    console.error('Error previewing bookings by date range:', error);
+    res.status(500).json({ error: 'Failed to preview bookings' });
+  }
+});
+
+// DELETE bookings by date range (admin only)
+router.delete('/by-date-range', requireRole('admin'), async (req, res) => {
+  try {
+    const { start_date, end_date, status } = req.query;
+    if (!start_date || !end_date) {
+      return res.status(400).json({ error: 'start_date and end_date are required' });
+    }
+    const statusFilter = status ? status.split(',') : undefined;
+    const result = await bookingService.deleteBookingsByDateRange(start_date, end_date, statusFilter);
+    res.json({
+      message: `Deleted ${result.deleted_count} booking(s) in range ${start_date} to ${end_date}`,
+      deleted_count: result.deleted_count
+    });
+  } catch (error) {
+    console.error('Error deleting bookings by date range:', error);
+    res.status(500).json({ error: 'Failed to delete bookings by date range' });
+  }
+});
+
+// DELETE specific bookings by IDs (admin only)
+router.post('/by-ids/delete', requireRole('admin'), async (req, res) => {
+  try {
+    const { ids } = req.body;
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return res.status(400).json({ error: 'ids array is required and must not be empty' });
+    }
+    const bookingIds = ids.map(id => parseInt(id)).filter(id => !isNaN(id));
+    if (bookingIds.length === 0) {
+      return res.status(400).json({ error: 'No valid booking IDs provided' });
+    }
+    const result = await bookingService.deleteBookingsByIds(bookingIds);
+    res.json({
+      message: `Deleted ${result.deleted_count} booking(s)`,
+      deleted_count: result.deleted_count
+    });
+  } catch (error) {
+    console.error('Error deleting bookings by IDs:', error);
+    res.status(500).json({ error: 'Failed to delete selected bookings' });
   }
 });
 

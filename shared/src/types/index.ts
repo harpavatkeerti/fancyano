@@ -288,6 +288,7 @@ export interface ProductTypeDefinition {
   category_id: number | null;  // null = neutral type shown for all categories
   size_type: 'numeric' | 'standard' | 'fancy' | 'none';
   measurement_template_id: number | null;
+  code_prefix: string | null;  // Optional prefix for auto-generating product codes (e.g. 'LH' for Lehenga)
   display_order: number;
   is_active: boolean;
   created_at: string;

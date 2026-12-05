@@ -304,10 +304,13 @@ class ProductService {
     }
 
     // Block if there are active bookings for this product
+    // Check both booking_products status AND parent booking status
     const activeCheck = await pool.query(
       `SELECT 1 FROM booking_products bp
+       JOIN bookings b ON b.id = bp.booking_id
        WHERE bp.product_id = $1
          AND bp.status NOT IN ('cancelled', 'completed', 'exchanged', 'discarded')
+         AND b.status NOT IN ('cancelled', 'completed', 'discarded')
        LIMIT 1`,
       [productId]
     );

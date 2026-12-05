@@ -86,7 +86,7 @@ export function createAvailabilityApi(client: AxiosInstance) {
     getUrgent: (bookingId: number) =>
       client.get<UrgentResponse>(`/availability/urgent/${bookingId}`),
 
-    getUrgentBulk: (bookingIds: number[]) =>
-      client.post<UrgentBulkResponse>('/availability/urgent-bulk', { booking_ids: bookingIds }),
+    getUrgentBulk: (bookingIds: number[], options?: { start_date?: string; end_date?: string }) =>
+      client.post<UrgentBulkResponse>('/availability/urgent-bulk', { booking_ids: bookingIds, ...options }),
   };
 }

@@ -24,14 +24,17 @@ class InvoiceService {
           'booking_product_id', bp.id,
           'name', p.name,
           'code', p.code,
-          'rent', p.rent,
-          'security_deposit', p.security_deposit,
+          'original_rent', p.rent,
+          'security_deposit', bp.security_deposit,
           'image', p.image,
           'booked_from', bp.booked_from,
           'booked_to', bp.booked_to,
           'status', bp.status,
           'rent', bp.rent,
-          'security_deposit', bp.security_deposit,
+          'discount_type', bp.discount_type,
+          'discount_amount', bp.discount_amount,
+          'effective_rent', bp.effective_rent,
+          'quantity', bp.quantity,
           'size', bp.size
         )) as products
       FROM bookings b
@@ -115,6 +118,44 @@ class InvoiceService {
   }
 
   /**
+   * Get product charges summary aggregated by charge_type for a booking
+   * Returns totals for security, damage_fee, late_fee, etc.
+   * @param {number} bookingId - Booking ID
+   * @returns {Promise<Object>} - { security: {due, paid}, damage_fee: {due, paid}, ... }
+   */
+  async getChargesSummary(bookingId) {
+    const result = await pool.query(
+      `SELECT pc.charge_type,
+              SUM(pc.due_amount) as total_due,
+              SUM(pc.paid_amount) as total_paid
+       FROM product_charges pc
+       JOIN booking_products bp ON pc.booking_product_id = bp.id
+       WHERE bp.booking_id = $1
+       GROUP BY pc.charge_type`,
+      [bookingId]
+    );
+
+    const summary = {};
+    result.rows.forEach(row => {
+      summary[row.charge_type] = {
+        due: parseInt(row.total_due) || 0,
+        paid: parseInt(row.total_paid) || 0
+      };
+    });
+
+    // Also get total refunded from payment_transactions
+    const refundResult = await pool.query(
+      `SELECT COALESCE(SUM(amount), 0)::INTEGER as total_refunded
+       FROM payment_transactions
+       WHERE booking_id = $1 AND type = 'refund'`,
+      [bookingId]
+    );
+    summary.total_refunded = refundResult.rows[0].total_refunded || 0;
+
+    return summary;
+  }
+
+  /**
    * Get all invoice data for a booking
    * @param {number} bookingId - Booking ID
    * @returns {Promise<Object>} - Complete invoice data
@@ -123,12 +164,14 @@ class InvoiceService {
     const { booking, products } = await this.getBookingForInvoice(bookingId);
     const transactions = await this.getPaymentTransactions(bookingId);
     const paymentSummary = await this.getPaymentSummary(bookingId);
+    const chargesSummary = await this.getChargesSummary(bookingId);
 
     return {
       booking,
       products,
       transactions,
-      paymentSummary
+      paymentSummary,
+      chargesSummary
     };
   }
 
@@ -155,7 +198,7 @@ class InvoiceService {
     }
 
     // Get invoice data
-    const { booking, products, transactions, paymentSummary } = await this.getInvoiceData(bookingId);
+    const { booking, products, transactions, paymentSummary, chargesSummary } = await this.getInvoiceData(bookingId);
 
     // Prepare file paths
     const documentName = type === 'estimate' ? 'Estimate' 
@@ -174,11 +217,11 @@ class InvoiceService {
 
     // Generate appropriate PDF type
     if (type === 'estimate') {
-      await InvoiceGenerator.generateEstimate(booking, products, transactions, paymentSummary, outputPath);
+      await InvoiceGenerator.generateEstimate(booking, products, transactions, paymentSummary, outputPath, chargesSummary);
     } else if (type === 'invoice') {
-      await InvoiceGenerator.generateInvoice(booking, products, transactions, paymentSummary, outputPath);
+      await InvoiceGenerator.generateInvoice(booking, products, transactions, paymentSummary, outputPath, chargesSummary);
     } else if (type === 'tax-invoice') {
-      await InvoiceGenerator.generateTaxInvoice(booking, products, transactions, paymentSummary, outputPath);
+      await InvoiceGenerator.generateTaxInvoice(booking, products, transactions, paymentSummary, outputPath, chargesSummary);
     }
 
     // Construct response

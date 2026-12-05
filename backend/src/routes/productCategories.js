@@ -63,13 +63,30 @@ router.delete('/:id', async (req, res) => {
 // PRODUCT TYPES (sub-categories)
 // ═══════════════════════════════════════════════════════════════════════════════
 
+// ── GET /api/product-categories/next-code?type_id=5&type_name=Lehenga ───────
+// Get the next suggested product code for a given product type
+router.get('/next-code', async (req, res) => {
+  try {
+    const { type_id, type_name } = req.query;
+    const result = await productCategoriesService.getNextCode(
+      type_id ? parseInt(type_id) : null,
+      type_name || null
+    );
+    res.json(result);
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    console.error('Error getting next code:', error);
+    res.status(500).json({ error: 'Failed to get next code suggestion' });
+  }
+});
+
 // ── POST /api/product-categories/:id/types ──────────────────────────────────
 // Add a product type under a specific category
 router.post('/:id/types', async (req, res) => {
   try {
     const categoryId = parseInt(req.params.id);
-    const { name, size_type, display_order, measurement_template_id } = req.body;
-    const productType = await productCategoriesService.addType(categoryId, { name, size_type, display_order, measurement_template_id });
+    const { name, size_type, display_order, measurement_template_id, code_prefix } = req.body;
+    const productType = await productCategoriesService.addType(categoryId, { name, size_type, display_order, measurement_template_id, code_prefix });
     res.status(201).json(productType);
   } catch (error) {
     if (error.status) return res.status(error.status).json({ error: error.message });
@@ -83,8 +100,8 @@ router.post('/:id/types', async (req, res) => {
 // Add a neutral product type (shown for all categories)
 router.post('/neutral-types', async (req, res) => {
   try {
-    const { name, size_type, display_order, measurement_template_id } = req.body;
-    const productType = await productCategoriesService.addNeutralType({ name, size_type, display_order, measurement_template_id });
+    const { name, size_type, display_order, measurement_template_id, code_prefix } = req.body;
+    const productType = await productCategoriesService.addNeutralType({ name, size_type, display_order, measurement_template_id, code_prefix });
     res.status(201).json(productType);
   } catch (error) {
     if (error.status) return res.status(error.status).json({ error: error.message });
@@ -99,8 +116,8 @@ router.post('/neutral-types', async (req, res) => {
 router.put('/types/:typeId', async (req, res) => {
   try {
     const { typeId } = req.params;
-    const { name, size_type, display_order, measurement_template_id } = req.body;
-    const productType = await productCategoriesService.updateType(typeId, { name, size_type, display_order, measurement_template_id });
+    const { name, size_type, display_order, measurement_template_id, code_prefix } = req.body;
+    const productType = await productCategoriesService.updateType(typeId, { name, size_type, display_order, measurement_template_id, code_prefix });
     res.json(productType);
   } catch (error) {
     if (error.status) return res.status(error.status).json({ error: error.message });

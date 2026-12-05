@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const productService = require('../services/productService');
+const pool = require('../database/connection');
 
 // GET all products
 // Query params: search, category, includeArchived (inventory page only)
@@ -87,6 +88,28 @@ router.put('/:id', async (req, res) => {
     }
     console.error('Error updating product:', error);
     res.status(500).json({ error: 'Failed to update product' });
+  }
+});
+
+// PATCH update rent only (for discount from reports page)
+router.patch('/:id/rent', async (req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    const { rent } = req.body;
+    if (!rent || rent <= 0) {
+      return res.status(400).json({ error: 'Valid rent amount is required' });
+    }
+    const result = await pool.query(
+      'UPDATE products SET rent = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
+      [rent, id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Product not found' });
+    }
+    res.json(result.rows[0]);
+  } catch (error) {
+    console.error('Error updating rent:', error);
+    res.status(500).json({ error: 'Failed to update rent' });
   }
 });
 

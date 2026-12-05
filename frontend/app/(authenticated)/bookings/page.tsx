@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef, useCallback } from 'react';
 import { bookingsApi, creditNotesApi, bookingDiscardApi, availabilityApi } from '@/lib/api';
 import { BookingCancellation } from '@/components/common/BookingCancellation';
 import { Booking } from '@/types';
@@ -14,7 +14,7 @@ import { AlertBanner } from '@/components/common/AlertBanner';
 import { integerKeyDown, isIntegerInput } from '@/lib/integerInput';
 import { useAuth } from '@/lib/authContext';
 
-import { isBookingUrgent, getUrgentReason } from '@/lib/bookingHelpers';
+import { isBookingUrgent, getUrgentReason, getDistinctDateRanges, formatDateRanges, getTotalRentalDays } from '@/lib/bookingHelpers';
 
 export default function BookingsPage() {
   const auth = useAuth();
@@ -24,6 +24,8 @@ export default function BookingsPage() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const searchTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
   const [viewingBooking, setViewingBooking] = useState<Booking | null>(null);
 
@@ -48,6 +50,10 @@ export default function BookingsPage() {
   const [delayedBookingsMap, setDelayedBookingsMap] = useState<Map<number, Array<{name: string, code: string, size?: string | null, booked_to: string, days_delayed: number}>>>(new Map());
   const [urgentBookingsMap, setUrgentBookingsMap] = useState<Record<number, { is_urgent: boolean; reasons: string[]; conflicts: any[] }>>({});
 
+  // Pagination
+  const ITEMS_PER_PAGE = 50;
+  const [currentPage, setCurrentPage] = useState(1);
+
   // Urgent details modal
   const [urgentModalBookingId, setUrgentModalBookingId] = useState<number | null>(null);
 
@@ -56,10 +62,29 @@ export default function BookingsPage() {
     fetchDelayedBookings();
   }, []);
 
+  // Debounce search input — re-fetch from backend after 400ms of inactivity
+  useEffect(() => {
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current);
+    }
+    searchTimerRef.current = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+    }, 400);
+    return () => {
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    };
+  }, [searchTerm]);
 
-  async function fetchBookings() {
+  // Re-fetch bookings when debounced search changes
+  useEffect(() => {
+    fetchBookings(debouncedSearch);
+  }, [debouncedSearch]);
+
+
+  async function fetchBookings(search?: string) {
     try {
-      const response = await bookingsApi.getAll();
+      const params = search ? { search } : undefined;
+      const response = await bookingsApi.getAll(params);
       setBookings(response.data);
 
       // Fetch urgency status for all active bookings from the backend
@@ -186,20 +211,7 @@ export default function BookingsPage() {
 
 
   const filteredBookings = bookings.filter((b) => {
-    // Search filter — use nested user object
-    const searchDigits = searchTerm.replace(/\D/g, '');
-    const searchLower = searchTerm.toLowerCase().trim();
-
-    // Check if any product code matches the search term
-    const products = Array.isArray(b.products) ? b.products : [];
-    const productCodeMatch = searchLower.length > 0 && products.some((p: any) =>
-      p.code && p.code.toLowerCase().includes(searchLower)
-    );
-
-    const matchesSearch = searchTerm.trim() === '' ||
-      b.user.name.toLowerCase().includes(searchLower) ||
-      (searchDigits.length > 0 && b.user.phone.includes(searchDigits)) ||
-      productCodeMatch;
+    // Search is now handled server-side, no client-side search filter needed
 
     // Status filter
     const matchesStatus = statusFilter === 'all'
@@ -241,7 +253,7 @@ export default function BookingsPage() {
       matchesDateRange = hasOverlap;
     }
 
-    return matchesSearch && matchesStatus && matchesUrgentFilter && matchesDateRange;
+    return matchesStatus && matchesUrgentFilter && matchesDateRange;
   }).sort((a, b) => {
     // Sort delayed bookings to the top (highest priority)
     const aDelayed = delayedBookingsMap.has(a.id);
@@ -255,6 +267,18 @@ export default function BookingsPage() {
     const dateB = new Date(b.booking_date).getTime();
     return dateB - dateA;
   });
+
+  // Reset to page 1 when filters or search change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedSearch, statusFilter, urgentFilter, filterDateFrom, filterDateTo]);
+
+  // Pagination calculations
+  const totalPages = Math.ceil(filteredBookings.length / ITEMS_PER_PAGE);
+  const paginatedBookings = filteredBookings.slice(
+    (currentPage - 1) * ITEMS_PER_PAGE,
+    currentPage * ITEMS_PER_PAGE
+  );
 
   if (loading) {
     return <div className="text-center py-12">Loading bookings...</div>;
@@ -400,7 +424,7 @@ export default function BookingsPage() {
             </tr>
           </thead>
           <tbody className="bg-white divide-y divide-gray-200">
-            {filteredBookings.map((booking) => {
+            {paginatedBookings.map((booking) => {
               const allProducts = Array.isArray(booking.products) ? booking.products : [];
               const activeProducts = allProducts.filter((p: any) => p.status !== 'cancelled' && p.status !== 'exchanged' && p.status !== 'discarded');
               const productCount = activeProducts.length;
@@ -446,8 +470,21 @@ export default function BookingsPage() {
                   <td className="px-3 py-3 whitespace-nowrap text-sm text-gray-500">
                     {new Date(booking.booking_date).toLocaleDateString('en-GB')}
                   </td>
-                  <td className="px-3 py-3 whitespace-nowrap text-sm text-gray-500">
-                    {new Date(booking.booked_from).toLocaleDateString('en-GB')} - {new Date(booking.booked_to).toLocaleDateString('en-GB')}
+                  <td className="px-3 py-3 text-sm text-gray-500">
+                    {(() => {
+                      const ranges = getDistinctDateRanges(booking);
+                      return ranges.length === 1 ? (
+                        <span className="whitespace-nowrap">{formatDateRanges(ranges)}</span>
+                      ) : (
+                        <div className="flex flex-col gap-0.5">
+                          {ranges.map((r, i) => (
+                            <span key={i} className="whitespace-nowrap">
+                              {new Date(r.from).toLocaleDateString('en-GB')} - {new Date(r.to).toLocaleDateString('en-GB')}
+                            </span>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </td>
                   <td className="px-3 py-3 whitespace-nowrap">
                     <span
@@ -539,11 +576,75 @@ export default function BookingsPage() {
         </table>
       </div>
 
+      {/* Pagination Controls */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between bg-white px-4 py-3 rounded-lg shadow">
+          <div className="text-sm text-gray-700">
+            Showing <span className="font-semibold">{(currentPage - 1) * ITEMS_PER_PAGE + 1}</span> to{' '}
+            <span className="font-semibold">{Math.min(currentPage * ITEMS_PER_PAGE, filteredBookings.length)}</span> of{' '}
+            <span className="font-semibold">{filteredBookings.length}</span> bookings
+          </div>
+          <div className="flex items-center space-x-1">
+            <button
+              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+              disabled={currentPage === 1}
+              className="px-3 py-1.5 text-sm font-medium rounded-md border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              ← Previous
+            </button>
+            {(() => {
+              const pages: (number | string)[] = [];
+              if (totalPages <= 7) {
+                for (let i = 1; i <= totalPages; i++) pages.push(i);
+              } else {
+                pages.push(1);
+                if (currentPage > 3) pages.push('...');
+                for (let i = Math.max(2, currentPage - 1); i <= Math.min(totalPages - 1, currentPage + 1); i++) {
+                  pages.push(i);
+                }
+                if (currentPage < totalPages - 2) pages.push('...');
+                pages.push(totalPages);
+              }
+              return pages.map((page, idx) =>
+                typeof page === 'string' ? (
+                  <span key={`ellipsis-${idx}`} className="px-2 py-1.5 text-sm text-gray-500">…</span>
+                ) : (
+                  <button
+                    key={page}
+                    onClick={() => setCurrentPage(page)}
+                    className={`px-3 py-1.5 text-sm font-medium rounded-md border transition-colors ${
+                      currentPage === page
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                    }`}
+                  >
+                    {page}
+                  </button>
+                )
+              );
+            })()}
+            <button
+              onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+              disabled={currentPage === totalPages}
+              className="px-3 py-1.5 text-sm font-medium rounded-md border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              Next →
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* View Booking Modal */}
       {
         viewingBooking && (() => {
           return (
-            <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 animate-fadeIn">
+            <div
+              className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 animate-fadeIn"
+              onClick={(e) => { if (e.target === e.currentTarget) setViewingBooking(null); }}
+              onKeyDown={(e) => { if (e.key === 'Escape') setViewingBooking(null); }}
+              tabIndex={-1}
+              ref={(el) => el?.focus()}
+            >
               <div className="bg-white rounded-lg shadow-2xl p-8 w-full max-w-3xl max-h-[90vh] overflow-y-auto animate-slideIn">
                 {/* Header */}
                 <div className="flex justify-between items-center mb-6 pb-4 border-b-2 border-gray-200">
@@ -620,26 +721,65 @@ export default function BookingsPage() {
                           {viewingBooking.status.charAt(0).toUpperCase() + viewingBooking.status.slice(1)}
                         </span>
                       </div>
-                      <div>
-                        <p className="text-sm text-gray-600">Pickup Date</p>
-                        <p className="text-base font-semibold text-gray-900">
-                          📅 {new Date(viewingBooking.booked_from).toLocaleDateString('en-GB')}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-sm text-gray-600">Return Date</p>
-                        <p className="text-base font-semibold text-gray-900">
-                          📅 {new Date(viewingBooking.booked_to).toLocaleDateString('en-GB')}
-                        </p>
-                      </div>
-                      <div className="col-span-2">
-                        <p className="text-sm text-gray-600">Rental Duration</p>
-                        <p className="text-base font-semibold text-gray-900">
-                          {Math.ceil((new Date(viewingBooking.booked_to).getTime() - new Date(viewingBooking.booked_from).getTime()) / (1000 * 60 * 60 * 24)) + 1} days
-                        </p>
-                      </div>
+                      {(() => {
+                        const ranges = getDistinctDateRanges(viewingBooking);
+                        if (ranges.length === 1) {
+                          return (
+                            <>
+                              <div>
+                                <p className="text-sm text-gray-600">Pickup Date</p>
+                                <p className="text-base font-semibold text-gray-900">
+                                  📅 {new Date(ranges[0].from).toLocaleDateString('en-GB')}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="text-sm text-gray-600">Return Date</p>
+                                <p className="text-base font-semibold text-gray-900">
+                                  📅 {new Date(ranges[0].to).toLocaleDateString('en-GB')}
+                                </p>
+                              </div>
+                              <div className="col-span-2">
+                                <p className="text-sm text-gray-600">Rental Duration</p>
+                                <p className="text-base font-semibold text-gray-900">
+                                  {getTotalRentalDays(ranges)} days
+                                </p>
+                              </div>
+                            </>
+                          );
+                        }
+                        return (
+                          <div className="col-span-2">
+                            <p className="text-sm text-gray-600 mb-1">Rental Periods ({ranges.length})</p>
+                            <div className="space-y-1">
+                              {ranges.map((r, i) => {
+                                const days = Math.ceil((new Date(r.to).getTime() - new Date(r.from).getTime()) / (1000 * 60 * 60 * 24)) + 1;
+                                return (
+                                  <p key={i} className="text-sm font-semibold text-gray-900">
+                                    📅 {new Date(r.from).toLocaleDateString('en-GB')} → {new Date(r.to).toLocaleDateString('en-GB')}
+                                    <span className="text-gray-500 font-normal ml-1">({days} days)</span>
+                                  </p>
+                                );
+                              })}
+                            </div>
+                            <p className="text-xs text-gray-500 mt-1">Total: {getTotalRentalDays(ranges)} days</p>
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
+
+                  {/* Special Notes */}
+                  {(viewingBooking as any).special_requirements && (
+                    <div className="bg-gradient-to-r from-amber-50 to-yellow-50 rounded-lg p-5 border-l-4 border-amber-500">
+                      <h3 className="text-lg font-semibold text-gray-800 mb-2 flex items-center">
+                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-6 h-6 mr-2 text-amber-600">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10" />
+                        </svg>
+                        Special Notes
+                      </h3>
+                      <p className="text-base text-gray-700 whitespace-pre-wrap">{(viewingBooking as any).special_requirements}</p>
+                    </div>
+                  )}
 
                   {/* Products */}
                   <div className="bg-gradient-to-r from-purple-50 to-pink-50 rounded-lg p-5 border-l-4 border-purple-500">
@@ -742,7 +882,7 @@ export default function BookingsPage() {
                             <div key={idx} className="text-xs text-teal-700 flex items-start gap-1">
                               <span>📦</span>
                               <span>
-                                {p.name}
+                                {p.code || p.name}
                                 {p.transport_details.destination && <span> → {p.transport_details.destination}</span>}
                                 {p.transport_details.transporter_name && <span> via {p.transport_details.transporter_name}</span>}
                                 {p.transport_details.bus_no && <span> (Bus: {p.transport_details.bus_no})</span>}

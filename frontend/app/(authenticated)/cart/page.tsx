@@ -62,6 +62,7 @@ export default function CartPage() {
   const [alternatePhone, setAlternatePhone] = useState('');
   const [alternatePhoneCountry, setAlternatePhoneCountry] = useState('IN');
   const [customerAddress, setCustomerAddress] = useState('');
+  const [specialNotes, setSpecialNotes] = useState('');
 
   // Phone search / user-link state
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
@@ -585,7 +586,7 @@ export default function CartPage() {
         transport_charge: transportationRequired === 'yes' ? transportationCharge : 0,
         discount_amount: bookingPreview?.booking_discount_amount || 0,
         status: 'pending', // Will be updated to 'confirmed' when payment is recorded
-        special_requirements: '',
+        special_notes: specialNotes,
         created_by: createdBy,
       } as any);
 
@@ -924,7 +925,7 @@ export default function CartPage() {
                 if (!d || (!d.transporter_name && !d.destination)) return null;
                 return (
                   <div key={index} className="flex items-center gap-2 text-xs text-teal-700 py-1 border-t border-teal-100 first:border-t-0">
-                    <span className="font-medium text-gray-800">{item.product.name}</span>
+                    <span className="font-medium text-gray-800">{item.product.code || item.product.name}</span>
                     {d.transporter_name && <span>• {d.transporter_name}</span>}
                     {d.destination && <span>→ {d.destination}</span>}
                     {d.transporter_id && <span className="text-teal-600">✅</span>}
@@ -1196,6 +1197,13 @@ export default function CartPage() {
                 value={customerAddress}
                 onChange={(e) => setCustomerAddress(e.target.value)}
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500"
+              />
+              <textarea
+                placeholder="Special Notes (optional) — e.g. alterations, delivery instructions, etc."
+                value={specialNotes}
+                onChange={(e) => setSpecialNotes(e.target.value)}
+                rows={2}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500 resize-none"
               />
             </div>
           </div>

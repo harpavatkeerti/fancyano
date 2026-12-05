@@ -72,8 +72,7 @@ export default function AdminDashboard() {
         <View style={styles.statCard}>
           <Text style={styles.statIcon}>📊</Text>
           <Text style={styles.statValue}>{stats.returnRate}%</Text>
-          <Text style={styles.statLabel}>Return Rate</Text>
-          <Text style={styles.statSubtext}>20% from Oct'25</Text>
+          <Text style={styles.statLabel}>Completion Rate</Text>
         </View>
 
         <View style={styles.statCard}>
