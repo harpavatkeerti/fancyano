@@ -146,8 +146,23 @@ describe('InvoiceGenerator', () => {
       estPath,
       { security: { paid: 2000 }, total_refunded: 1500 }
     );
-    await InvoiceGenerator.generateInvoice(minimalBooking, minimalProducts, [], {}, invPath, {});
-    await InvoiceGenerator.generateTaxInvoice(minimalBooking, minimalProducts, [], {}, taxPath, {});
+    await InvoiceGenerator.generateEstimate(
+      { id: 44, booking_date: '2026-03-05' },
+      [{ name: 'Belt', rent: 500 }],
+      undefined,
+      undefined,
+      estPath
+    );
+    await InvoiceGenerator.generateEstimate(
+      { id: 45, booking_date: '2026-03-05' },
+      [{ name: 'Sash', rent: 300, effective_rent: 200 }],
+      [{ type: 'payment', method: undefined, amount: 'not-a-num', created_at: '2026-03-05T10:00:00Z' }],
+      { totals: { rent_due: 0, security_due: 0 } },
+      estPath
+    );
+    await InvoiceGenerator.generateInvoice(minimalBooking, minimalProducts, undefined, undefined, invPath);
+    await InvoiceGenerator.generateTaxInvoice(minimalBooking, minimalProducts, undefined, undefined, taxPath);
+    await InvoiceGenerator.generateTransactionReceipt({ id: 46 }, { amount: 50 }, makeTempPdf('receipt-default'));
 
     for (const p of [estPath, invPath, taxPath]) {
       const buf = fs.readFileSync(p);
