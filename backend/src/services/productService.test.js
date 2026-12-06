@@ -612,5 +612,20 @@ describe('ProductService', () => {
 
       await pool.query('DELETE FROM products WHERE id = $1', [archId]);
     });
+
+    it('updateRent updates rent in DB and rejects invalid/missing products', async () => {
+      await expect(productService.updateRent(1, 0)).rejects.toMatchObject({ status: 400 });
+      await expect(productService.updateRent(1, -10)).rejects.toMatchObject({ status: 400 });
+      await expect(productService.updateRent(999999, 5000)).rejects.toMatchObject({ status: 404 });
+
+      const ins = await pool.query(
+        `INSERT INTO products (code, name, rent, security_deposit)
+         VALUES ('TEST-PROD-UPD-RENT', 'Rent Update Test', 8000, 3000) RETURNING id`
+      );
+      const pid = ins.rows[0].id;
+      const updated = await productService.updateRent(pid, 6500);
+      expect(Number(updated.rent)).toBe(6500);
+      await pool.query('DELETE FROM products WHERE id = $1', [pid]);
+    });
   });
 });

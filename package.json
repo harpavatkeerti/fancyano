@@ -13,7 +13,8 @@
     "dev:frontend": "cd frontend && npm run dev",
     "dev:backend": "cd backend && npm run dev",
     "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",
-    "install:all": "npm install && cd frontend && npm install && cd ../backend && npm install"
+    "install:all": "npm install && cd frontend && npm install && cd ../backend && npm install",
+    "verify:guard": "node backend/scripts/checkInvarianceGuard.js"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"

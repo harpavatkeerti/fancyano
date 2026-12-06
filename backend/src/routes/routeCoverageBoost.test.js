@@ -552,8 +552,10 @@ describe('Route Layer Comprehensive Error & Branch Coverage Boost', () => {
     jest.spyOn(productService, 'updateProduct').mockRejectedValueOnce(new Error('fail'));
     expect((await request(prdApp).put('/api/products/1').send({})).status).toBe(500);
 
-    jest.spyOn(pool, 'query').mockRejectedValueOnce(new Error('fail'));
+    jest.spyOn(productService, 'updateRent').mockRejectedValueOnce(new Error('fail'));
     expect((await request(prdApp).patch('/api/products/1/rent').send({ rent: 500 })).status).toBe(500);
+    jest.spyOn(productService, 'updateRent').mockRejectedValueOnce(Object.assign(new Error('Bad rent'), { status: 400 }));
+    expect((await request(prdApp).patch('/api/products/1/rent').send({ rent: 0 })).status).toBe(400);
 
     jest.spyOn(productService, 'archiveProduct').mockRejectedValueOnce(new Error('Cannot archive this product: active bookings'));
     expect((await request(prdApp).patch('/api/products/1/archive')).status).toBe(409);
@@ -641,10 +643,11 @@ describe('Route Layer Comprehensive Error & Branch Coverage Boost', () => {
   test('routes/reports covers every GET/PUT 500 catch and export/share switch + error branches', async () => {
     const app = makeApp('/api/reports', './reports', { role: 'admin', name: undefined, id: undefined });
 
-    jest.spyOn(settingsService, 'getByKey').mockResolvedValueOnce({ setting_key: 'cash_opening_balance' });
-    jest.spyOn(settingsService, 'update').mockResolvedValueOnce({ setting_key: 'cash_opening_balance' });
+    jest.spyOn(reportService, 'setCashOpeningBalance').mockResolvedValueOnce({ setting_key: 'cash_opening_balance' });
     expect((await request(app).put('/api/reports/cash-ledger/opening-balance').send({ amount: 500 })).status).toBe(200);
-    jest.spyOn(settingsService, 'getByKey').mockRejectedValueOnce(new Error('db fail'));
+    jest.spyOn(reportService, 'setCashOpeningBalance').mockRejectedValueOnce(Object.assign(new Error('amount is required'), { status: 400 }));
+    expect((await request(app).put('/api/reports/cash-ledger/opening-balance').send({})).status).toBe(400);
+    jest.spyOn(reportService, 'setCashOpeningBalance').mockRejectedValueOnce(new Error('db fail'));
     expect((await request(app).put('/api/reports/cash-ledger/opening-balance').send({ amount: 500 })).status).toBe(500);
 
     const serviceGetMap = [

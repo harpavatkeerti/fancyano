@@ -9,7 +9,19 @@ jest.mock('../services/imageStorage');
 // Create express app for testing
 const app = express();
 app.use(express.json());
+app.use((req, _res, next) => {
+  req.user = { userId: 1, role: 'admin', name: 'Test Admin' };
+  next();
+});
 app.use('/products', require('./products'));
+
+const salesmanApp = express();
+salesmanApp.use(express.json());
+salesmanApp.use((req, _res, next) => {
+  req.user = { userId: 2, role: 'salesman', name: 'Test Salesman' };
+  next();
+});
+salesmanApp.use('/products', require('./products'));
 
 describe('Products Routes', () => {
   let testProductId;
@@ -262,7 +274,7 @@ describe('Products Routes', () => {
     });
   });
 
-  describe('PATCH /products/:id/rent (current baseline behavior)', () => {
+  describe('PATCH /products/:id/rent (delegates to productService.updateRent)', () => {
     beforeEach(async () => {
       const result = await pool.query(
         `INSERT INTO products (code, name, rent, security_deposit)
@@ -270,6 +282,14 @@ describe('Products Routes', () => {
         ['TEST-PROD-ROUTE-RENT', 'Rent Patch Product', 10000, 5000]
       );
       testProductId = result.rows[0].id;
+    });
+
+    it('preserves baseline access for salesman role (zero behavior change)', async () => {
+      const res = await request(salesmanApp)
+        .patch(`/products/${testProductId}/rent`)
+        .send({ rent: 7500 });
+      expect(res.status).toBe(200);
+      expect(Number(res.body.rent)).toBe(7500);
     });
 
     it('updates rent for valid positive amount and returns updated product row', async () => {
