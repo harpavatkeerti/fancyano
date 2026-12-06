@@ -137,7 +137,19 @@ describe('NotificationService', () => {
     });
   });
 
-  describe('sendInvoiceEmail', () => {
+  describe('sendInvoiceEmail & sendReportEmail (mocked nodemailer)', () => {
+    const nodemailer = require('nodemailer');
+    const origEnv = process.env;
+
+    beforeEach(() => {
+      process.env = { ...origEnv, SMTP_HOST: 'smtp.test.local', SMTP_PORT: '587', SMTP_USER: 'test@local.dev', SMTP_PASS: 'secret' };
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+      process.env = origEnv;
+    });
+
     it('should throw error when customer email is missing', async () => {
       await expect(notificationService.sendInvoiceEmail({
         bookingId: 123,
@@ -148,7 +160,60 @@ describe('NotificationService', () => {
       })).rejects.toThrow('Customer email address is required');
     });
 
-    // Note: Actual email sending tests would require mocking nodemailer
-    // which is beyond the scope of this unit test
+    it('sendInvoiceEmail sends via mocked nodemailer transporter for estimate/invoice/tax-invoice', async () => {
+      const sendMail = jest.fn().mockResolvedValue({ messageId: 'msg-1' });
+      jest.spyOn(nodemailer, 'createTransport').mockReturnValue({ sendMail });
+
+      const res = await notificationService.sendInvoiceEmail({
+        bookingId: 55,
+        documentType: 'estimate',
+        customerName: 'Riya',
+        customerEmail: 'riya@example.com',
+        pdfPath: '/tmp/est.pdf',
+      });
+      expect(res.success).toBe(true);
+      expect(res.messageId).toBe('msg-1');
+      expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
+        to: 'riya@example.com',
+        subject: 'Estimate for Booking #55',
+      }));
+
+      await notificationService.sendInvoiceEmail({
+        bookingId: 56,
+        documentType: 'tax-invoice',
+        customerName: 'Riya',
+        customerEmail: 'riya@example.com',
+        pdfPath: '/tmp/tax.pdf',
+      });
+      expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
+        subject: 'Tax Invoice for Booking #56',
+      }));
+    });
+
+    it('sendReportEmail validates recipient and sends via mocked nodemailer', async () => {
+      await expect(notificationService.sendReportEmail({
+        email: '',
+        title: 'P&L',
+        pdfPath: '/tmp/pnl.pdf',
+        fileName: 'pnl.pdf',
+      })).rejects.toThrow('Recipient email address is required');
+
+      const sendMail = jest.fn().mockResolvedValue({ messageId: 'rpt-msg-1' });
+      jest.spyOn(nodemailer, 'createTransport').mockReturnValue({ sendMail });
+
+      const res = await notificationService.sendReportEmail({
+        email: 'boss@example.com',
+        title: 'Profit & Loss',
+        pdfPath: '/tmp/pnl.pdf',
+        fileName: 'pnl.pdf',
+        dateRange: ' (Apr 2026)',
+      });
+      expect(res.success).toBe(true);
+      expect(res.messageId).toBe('rpt-msg-1');
+      expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
+        to: 'boss@example.com',
+        subject: 'Profit & Loss Report (Apr 2026)',
+      }));
+    });
   });
 });

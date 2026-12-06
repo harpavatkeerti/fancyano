@@ -120,6 +120,29 @@ describe('QR Codes Routes', () => {
       const response = await request(app).delete(`/qr-codes/${createRes.body.id}`);
       expect(response.status).toBe(200);
       expect(response.body.id).toBe(createRes.body.id);
+
+      expect((await request(app).delete('/qr-codes/9999999')).status).toBe(404);
+    });
+  });
+
+  describe('PUT /qr-codes/:id/activate & GET /qr-codes/active/:type', () => {
+    test('activates QR code, fetches active QR, and handles 404/403', async () => {
+      const createRes = await request(app).post('/qr-codes').send({
+        name: `${prefix}_act`, qr_image: 'data:image/png;base64,test', qr_type: 'rent', bank_account_id: bankAccountId
+      });
+      const id = createRes.body.id;
+
+      const actRes = await request(app).put(`/qr-codes/${id}/activate`);
+      expect(actRes.status).toBe(200);
+      expect(actRes.body.is_active).toBe(true);
+
+      const activeRes = await request(salesmanApp).get('/qr-codes/active/rent');
+      expect(activeRes.status).toBe(200);
+      expect(activeRes.body.id).toBe(id);
+
+      expect((await request(app).put('/qr-codes/9999999/activate')).status).toBe(404);
+      expect((await request(app).put('/qr-codes/9999999/deactivate')).status).toBe(404);
+      expect((await request(salesmanApp).put(`/qr-codes/${id}/activate`)).status).toBe(403);
     });
   });
 });

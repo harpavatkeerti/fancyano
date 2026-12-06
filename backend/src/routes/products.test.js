@@ -261,4 +261,37 @@ describe('Products Routes', () => {
       expect(response.body.error).toContain('already available');
     });
   });
+
+  describe('PATCH /products/:id/rent (current baseline behavior)', () => {
+    beforeEach(async () => {
+      const result = await pool.query(
+        `INSERT INTO products (code, name, rent, security_deposit)
+         VALUES ($1, $2, $3, $4) RETURNING id`,
+        ['TEST-PROD-ROUTE-RENT', 'Rent Patch Product', 10000, 5000]
+      );
+      testProductId = result.rows[0].id;
+    });
+
+    it('updates rent for valid positive amount and returns updated product row', async () => {
+      const res = await request(app)
+        .patch(`/products/${testProductId}/rent`)
+        .send({ rent: 7500 });
+
+      expect(res.status).toBe(200);
+      expect(Number(res.body.rent)).toBe(7500);
+    });
+
+    it('returns 400 when rent is missing, 0, or negative', async () => {
+      expect((await request(app).patch(`/products/${testProductId}/rent`).send({})).status).toBe(400);
+      expect((await request(app).patch(`/products/${testProductId}/rent`).send({ rent: 0 })).status).toBe(400);
+      expect((await request(app).patch(`/products/${testProductId}/rent`).send({ rent: -50 })).status).toBe(400);
+    });
+
+    it('returns 404 when product does not exist', async () => {
+      const res = await request(app)
+        .patch('/products/9999999/rent')
+        .send({ rent: 5000 });
+      expect(res.status).toBe(404);
+    });
+  });
 });

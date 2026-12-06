@@ -309,4 +309,89 @@ describe('Invoices Routes', () => {
       expect(response.status).toBe(200);
     });
   });
+
+  describe('Receipt routes & error handling', () => {
+    it('POST /invoices/receipt/:bookingId/:transactionId streams receipt PDF and handles 404/500', async () => {
+      const uploadsDir = path.join(__dirname, '../../uploads');
+      const receiptPath = path.join(uploadsDir, `test-receipt-${Date.now()}.pdf`);
+      fs.writeFileSync(receiptPath, 'receipt pdf');
+
+      invoiceService.generateReceiptPdf.mockResolvedValueOnce({
+        outputPath: receiptPath,
+        fileName: 'Receipt_1_1.pdf',
+      });
+
+      const okRes = await request(app).post(`/invoices/receipt/${testBookingId}/1`);
+      expect(okRes.status).toBe(200);
+
+      invoiceService.generateReceiptPdf.mockRejectedValueOnce(new Error('Booking not found'));
+      expect((await request(app).post(`/invoices/receipt/999999/1`)).status).toBe(404);
+
+      invoiceService.generateReceiptPdf.mockRejectedValueOnce(new Error('Transaction not found'));
+      expect((await request(app).post(`/invoices/receipt/${testBookingId}/999999`)).status).toBe(404);
+
+      invoiceService.generateReceiptPdf.mockRejectedValueOnce(new Error('Unexpected PDF failure'));
+      expect((await request(app).post(`/invoices/receipt/${testBookingId}/1`)).status).toBe(500);
+    });
+
+    it('GET /invoices/receipt/:bookingId/:transactionId returns persistent URL and handles 404/500', async () => {
+      invoiceService.generateReceiptPdf.mockResolvedValueOnce({
+        fileName: 'Receipt_1_1.pdf',
+        publicUrl: '/uploads/Receipt_1_1.pdf',
+        fullUrl: 'http://localhost:3101/uploads/Receipt_1_1.pdf',
+      });
+
+      const okRes = await request(app).get(`/invoices/receipt/${testBookingId}/1`);
+      expect(okRes.status).toBe(200);
+      expect(okRes.body.success).toBe(true);
+      expect(okRes.body.url).toBe('/uploads/Receipt_1_1.pdf');
+
+      invoiceService.generateReceiptPdf.mockRejectedValueOnce(new Error('Booking not found'));
+      expect((await request(app).get(`/invoices/receipt/999999/1`)).status).toBe(404);
+
+      invoiceService.generateReceiptPdf.mockRejectedValueOnce(new Error('Transaction not found'));
+      expect((await request(app).get(`/invoices/receipt/${testBookingId}/999999`)).status).toBe(404);
+
+      invoiceService.generateReceiptPdf.mockRejectedValueOnce(new Error('Unexpected receipt failure'));
+      expect((await request(app).get(`/invoices/receipt/${testBookingId}/1`)).status).toBe(500);
+    });
+
+    it('returns 500 on unexpected errors for estimate/invoice/tax-invoice/send-email/send-whatsapp', async () => {
+      invoiceService.generatePdf.mockRejectedValueOnce(new Error('Disk full'));
+      expect((await request(app).post(`/invoices/estimate/${testBookingId}`)).status).toBe(500);
+
+      invoiceService.generatePdf.mockRejectedValueOnce(new Error('Booking not found'));
+      expect((await request(app).post(`/invoices/invoice/999999`)).status).toBe(404);
+      invoiceService.generatePdf.mockRejectedValueOnce(new Error('Disk full'));
+      expect((await request(app).post(`/invoices/invoice/${testBookingId}`)).status).toBe(500);
+
+      invoiceService.generatePdf.mockRejectedValueOnce(new Error('Booking not found'));
+      expect((await request(app).post(`/invoices/tax-invoice/999999`)).status).toBe(404);
+      invoiceService.generatePdf.mockRejectedValueOnce(new Error('Disk full'));
+      expect((await request(app).post(`/invoices/tax-invoice/${testBookingId}`)).status).toBe(500);
+
+      invoiceService.generatePdf.mockRejectedValueOnce(new Error('Disk full'));
+      expect((await request(app).get(`/invoices/estimate/${testBookingId}`)).status).toBe(500);
+
+      notificationService.sendInvoiceEmail.mockRejectedValueOnce(new Error('SMTP timeout'));
+      const mailRes = await request(app).post('/invoices/send-email').send({
+        bookingId: testBookingId,
+        documentType: 'invoice',
+        customerEmail: 'a@b.com',
+        pdfUrl: '/uploads/x.pdf',
+      });
+      expect(mailRes.status).toBe(500);
+      expect(mailRes.body.useMailto).toBe(true);
+
+      notificationService.generateWhatsAppUrl.mockImplementationOnce(() => {
+        throw new Error('WA fail');
+      });
+      const waRes = await request(app).post('/invoices/send-whatsapp').send({
+        phoneNumber: '9876543210',
+        bookingId: testBookingId,
+        documentType: 'invoice',
+      });
+      expect(waRes.status).toBe(500);
+    });
+  });
 });

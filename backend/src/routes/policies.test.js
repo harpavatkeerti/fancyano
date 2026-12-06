@@ -17,8 +17,8 @@ describe('Policy Routes', () => {
     // Deactivate real policies to avoid conflicts with test policies
     await pool.query(`UPDATE rental_policies SET is_active = false WHERE policy_key NOT LIKE 'test_%'`);
     
-    // Clean up test policies
-    await pool.query(`DELETE FROM rental_policies WHERE policy_key LIKE 'test_route_%'`);
+    // Clean up any leftover test policies from prior suites
+    await pool.query(`DELETE FROM rental_policies WHERE policy_key LIKE 'test_%'`);
 
     // Create test product and booking for applicable policy tests
     const productResult = await pool.query(
@@ -46,13 +46,13 @@ describe('Policy Routes', () => {
 
   afterAll(async () => {
     // Reactivate default policies
-    await pool.query(`UPDATE rental_policies SET is_active = true WHERE policy_key NOT LIKE 'test_route_%'`);
+    await pool.query(`UPDATE rental_policies SET is_active = true WHERE policy_key NOT LIKE 'test_%'`);
     
     // Cleanup
     await pool.query(`DELETE FROM booking_products WHERE booking_id = $1`, [testBookingId]);
     await pool.query(`DELETE FROM bookings WHERE id = $1`, [testBookingId]);
     await pool.query(`DELETE FROM products WHERE id = $1`, [testProductId]);
-    await pool.query(`DELETE FROM rental_policies WHERE policy_key LIKE 'test_route_%'`);
+    await pool.query(`DELETE FROM rental_policies WHERE policy_key LIKE 'test_%'`);
   });
 
   describe('GET /policies', () => {

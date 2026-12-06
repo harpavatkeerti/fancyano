@@ -375,5 +375,35 @@ describe('AvailabilityService', () => {
       expect(result[bookingE]).toBeDefined();
       expect(result[bookingE].is_urgent).toBe(true);
     });
+
+    it('checkTightScheduleForBooking windowStart/windowEnd filters products overlapping window only', async () => {
+      // Booking F: Apr 1-5, Booking G: Apr 7-10 -> tight schedule in April
+      const bookingF = await createBooking(tightProductId, '2026-04-01', '2026-04-05');
+      await createBooking(tightProductId, '2026-04-07', '2026-04-10');
+
+      // Window covering Apr 1-10 includes product -> urgent
+      const inWindow = await availabilityService.checkTightScheduleForBooking(bookingF, {
+        windowStart: '2026-04-01',
+        windowEnd: '2026-04-10',
+      });
+      expect(inWindow.is_urgent).toBe(true);
+
+      // Window in May does not intersect Apr 1-5 -> not urgent
+      const outOfWindow = await availabilityService.checkTightScheduleForBooking(bookingF, {
+        windowStart: '2026-05-01',
+        windowEnd: '2026-05-07',
+      });
+      expect(outOfWindow.is_urgent).toBe(false);
+      expect(outOfWindow.conflicts).toEqual([]);
+    });
+
+    it('checkTightScheduleBulk gracefully returns non-urgent fallback if a booking check throws', async () => {
+      const spy = jest.spyOn(availabilityService, 'checkTightScheduleForBooking')
+        .mockRejectedValueOnce(new Error('DB glitch'));
+
+      const res = await availabilityService.checkTightScheduleBulk([999999]);
+      expect(res[999999]).toEqual({ is_urgent: false, reasons: [], conflicts: [] });
+      spy.mockRestore();
+    });
   });
 });

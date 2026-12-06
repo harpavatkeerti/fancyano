@@ -92,6 +92,35 @@ describe('PurchaseService', () => {
       expect(vendorA).toBeDefined();
       expect(vendorA.total_amount).toBeGreaterThanOrEqual(8000);
       expect(vendorA.count).toBeGreaterThanOrEqual(2);
+
+      const ranged = await purchaseService.getSummaryByVendor({
+        start_date: '2000-01-01',
+        end_date: '2099-12-31',
+      });
+      expect(ranged.some((s) => s.vendor_name === 'VendorA')).toBe(true);
+    });
+  });
+
+  describe('update & delete error handling', () => {
+    test('should update purchase fields and throw 404 for missing purchase', async () => {
+      const created = await purchaseService.create({
+        vendor_name: 'UpdV',
+        item_description: 'Old',
+        amount: 2000,
+        recorded_by: `${prefix}_upd`,
+      });
+
+      const updated = await purchaseService.update(created.id, {
+        vendor_name: 'UpdV2',
+        amount: 3500,
+        notes: 'Revised',
+      });
+      expect(updated.vendor_name).toBe('UpdV2');
+      expect(updated.amount).toBe(3500);
+      expect(updated.notes).toBe('Revised');
+
+      await expect(purchaseService.update(9999999, { amount: 100 })).rejects.toMatchObject({ status: 404 });
+      await expect(purchaseService.delete(9999999)).rejects.toMatchObject({ status: 404 });
     });
   });
 });

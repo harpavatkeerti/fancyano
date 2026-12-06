@@ -134,11 +134,46 @@ describe('creditNotesService', () => {
     });
   });
 
-  // ── listCreditNotes ─────────────────────────────────────────────────────────
+  // ── listCreditNotes & getCreditNotesByCustomer ──────────────────────────────
   describe('listCreditNotes', () => {
     test('should return an array', async () => {
       const notes = await creditNotesService.listCreditNotes();
       expect(Array.isArray(notes)).toBe(true);
+    });
+  });
+
+  describe('getCreditNotesByCustomer', () => {
+    afterEach(async () => {
+      await pool.query('DELETE FROM credit_notes WHERE customer_name = $1', [TEST_CUSTOMER]);
+    });
+
+    test('should throw 400 if both customer_name and customer_phone are missing', async () => {
+      await expect(creditNotesService.getCreditNotesByCustomer({})).rejects.toMatchObject({
+        status: 400,
+        message: 'Customer name or phone required',
+      });
+    });
+
+    test('should filter active non-expired credit notes by name and phone', async () => {
+      const active = await creditNotesService.createCreditNote({
+        booking_id: bookingId,
+        customer_name: TEST_CUSTOMER,
+        customer_phone: TEST_PHONE,
+        amount: 350,
+        valid_until: VALID_UNTIL,
+      });
+
+      const byName = await creditNotesService.getCreditNotesByCustomer({ customer_name: TEST_CUSTOMER.toLowerCase() });
+      expect(byName.some((n) => n.id === active.id)).toBe(true);
+
+      const byPhone = await creditNotesService.getCreditNotesByCustomer({ customer_phone: TEST_PHONE });
+      expect(byPhone.some((n) => n.id === active.id)).toBe(true);
+
+      const byBoth = await creditNotesService.getCreditNotesByCustomer({
+        customer_name: TEST_CUSTOMER,
+        customer_phone: TEST_PHONE,
+      });
+      expect(byBoth.some((n) => n.id === active.id)).toBe(true);
     });
   });
 

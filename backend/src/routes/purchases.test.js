@@ -98,6 +98,31 @@ describe('Purchases Routes', () => {
       const response = await request(app).delete(`/purchases/${createRes.body.id}`);
       expect(response.status).toBe(200);
       expect(response.body.id).toBe(createRes.body.id);
+
+      expect((await request(app).delete('/purchases/9999999')).status).toBe(404);
+    });
+  });
+
+  describe('GET /purchases/summary & PUT /purchases/:id', () => {
+    test('returns vendor summary and updates purchase (with 403 for salesman and 404 for missing)', async () => {
+      const createRes = await request(app)
+        .post('/purchases')
+        .send({ vendor_name: 'SumVendor', item_description: 'Silk', amount: 4000 });
+      const id = createRes.body.id;
+
+      const sumRes = await request(app).get('/purchases/summary');
+      expect(sumRes.status).toBe(200);
+      expect(Array.isArray(sumRes.body)).toBe(true);
+
+      const updRes = await request(app)
+        .put(`/purchases/${id}`)
+        .send({ amount: 4500, notes: 'Updated' });
+      expect(updRes.status).toBe(200);
+      expect(updRes.body.amount).toBe(4500);
+
+      expect((await request(app).put('/purchases/9999999').send({ amount: 100 })).status).toBe(404);
+      expect((await request(salesmanApp).put(`/purchases/${id}`).send({ amount: 100 })).status).toBe(403);
+      expect((await request(salesmanApp).get('/purchases/summary')).status).toBe(403);
     });
   });
 });
