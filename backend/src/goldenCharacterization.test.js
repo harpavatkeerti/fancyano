@@ -172,7 +172,7 @@ describe('Golden API Characterization Suite (PR 1 Baseline)', () => {
     });
     expect(listRes.body[0].rent_overrides).toBeUndefined();
 
-    // Strict zero-behavior-change: PATCH /:id/rent preserves baseline permission behavior (salesman allowed)
+    // Document current PR 1 baseline: PATCH /:id/rent succeeds even for salesman (PR 2 adds requireRole('admin'))
     const patchRes = await request(app)
       .patch(`/api/products/${prod2Id}/rent`)
       .set('Authorization', `Bearer ${salesmanToken}`)

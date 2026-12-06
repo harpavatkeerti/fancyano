@@ -22,6 +22,7 @@ require('dotenv').config({ path: path.join(__dirname, '../.env') });
 
 const { Client } = require('pg');
 const jwt = require('jsonwebtoken');
+const { runInvarianceChecks } = require('./checkInvarianceGuard');
 
 const BASELINE_DIR = '/mnt/c/Users/User/Documents/app/backend';
 const REFACTOR_DIR = path.resolve(__dirname, '..');
@@ -193,6 +194,7 @@ async function getDbFixtures(dbName) {
   await client.connect();
   try {
     const admin = (await client.query(`SELECT id, role, name FROM users WHERE role = 'admin' AND is_deleted = FALSE ORDER BY id LIMIT 1`)).rows[0];
+    const salesman = (await client.query(`SELECT id, role, name FROM users WHERE role = 'salesman' AND is_deleted = FALSE ORDER BY id LIMIT 1`)).rows[0];
     const cust = (await client.query(`SELECT id, name, phone FROM users WHERE role = 'customer' AND is_deleted = FALSE ORDER BY id LIMIT 1`)).rows[0];
     const sampleBookings = (await client.query(`SELECT id, status FROM bookings ORDER BY id DESC LIMIT 10`)).rows;
     const activeBookingIds = (await client.query(`SELECT id FROM bookings WHERE status NOT IN ('cancelled', 'completed', 'discarded') ORDER BY id DESC LIMIT 25`)).rows.map((r) => r.id);
@@ -200,7 +202,7 @@ async function getDbFixtures(dbName) {
     const repeatCustomer = (await client.query(`SELECT user_id FROM customer_measurement_profiles GROUP BY user_id ORDER BY user_id LIMIT 1`)).rows[0];
     const sampleBp = (await client.query(`SELECT bp.id, bp.booking_id, bp.product_id FROM booking_products bp JOIN bookings b ON bp.booking_id = b.id WHERE bp.status = 'confirmed' AND b.status = 'confirmed' ORDER BY bp.id DESC LIMIT 1`)).rows[0];
     const sampleCatType = (await client.query(`SELECT id, name FROM product_types WHERE is_active = true ORDER BY id LIMIT 1`)).rows[0];
-    return { admin, cust, sampleBookings, activeBookingIds, sampleProduct, repeatCustomer, sampleBp, sampleCatType };
+    return { admin, salesman, cust, sampleBookings, activeBookingIds, sampleProduct, repeatCustomer, sampleBp, sampleCatType };
   } finally {
     await client.end();
   }
@@ -338,13 +340,62 @@ async function runPartA(baseUrlA, baseUrlB, token, fixtures) {
   console.log(`✅ Part A passed: ${passed}/${passed} real-data endpoints matched with 0 diff.`);
 }
 
-async function runPartB(baseUrlA, baseUrlB, token, fixtures) {
+async function runRoleParityCheck(baseUrlA, baseUrlB, adminToken, salesmanToken, fixtures) {
+  console.log('\n── Part A2: Multi-Role Permission & Response Parity (unauth / salesman / admin) ──');
+  const p1 = fixtures.sampleProduct[0];
+  assert(p1, 'Need at least 1 product for role parity check');
+
+  const roles = [
+    { name: 'unauth', token: null },
+    { name: 'salesman', token: salesmanToken },
+    { name: 'admin', token: adminToken },
+  ];
+
+  const probes = [
+    ['GET', '/api/products'],
+    ['GET', '/api/reports/ledger'],
+    ['GET', '/api/reports/booking-details'],
+    ['GET', '/api/reports/salesman-performance'],
+    ['GET', '/api/expenses'],
+    ['GET', '/api/users'],
+    ['GET', '/api/owner-drawings'],
+    ['GET', '/api/purchases'],
+    ['PUT', '/api/reports/cash-ledger/opening-balance', {}],
+    ['PATCH', `/api/products/${p1.id}/rent`, { rent: -1 }],
+  ];
+
+  let checks = 0;
+  for (const [method, ep, body] of probes) {
+    for (const r of roles) {
+      const [resA, resB] = await Promise.all([
+        apiReq(baseUrlA, r.token, method, ep, body),
+        apiReq(baseUrlB, r.token, method, ep, body),
+      ]);
+      assert.strictEqual(
+        resA.status,
+        resB.status,
+        `Role parity status mismatch [${r.name}] ${method} ${ep}: ${resA.status} vs ${resB.status} | A=${JSON.stringify(resA.body)} | B=${JSON.stringify(resB.body)}`
+      );
+      const normA = canonicalizeTieOrder(ep, normalizeJsonForDiff(resA.body));
+      const normB = canonicalizeTieOrder(ep, normalizeJsonForDiff(resB.body));
+      const diff = findFirstDiff(normA, normB, `[${r.name}] ${method} ${ep}`);
+      if (diff) {
+        throw new Error(`Role parity payload diff at ${diff}`);
+      }
+      checks++;
+    }
+  }
+  console.log(`✅ Part A2 passed: ${checks}/${checks} role parity checks matched with 0 diff.`);
+}
+
+async function runPartB(baseUrlA, baseUrlB, adminToken, salesmanToken, fixtures) {
   console.log('\n── Part B: Deterministic Write Replay + Full PostgreSQL Row Diff ──');
 
-  async function both(method, urlPath, body) {
+  async function both(method, urlPath, body, overrideToken = null) {
+    const authToken = overrideToken || adminToken;
     const [resA, resB] = await Promise.all([
-      apiReq(baseUrlA, token, method, urlPath, body),
-      apiReq(baseUrlB, token, method, urlPath, body),
+      apiReq(baseUrlA, authToken, method, urlPath, body),
+      apiReq(baseUrlB, authToken, method, urlPath, body),
     ]);
     assert.strictEqual(resA.status, resB.status, `Status mismatch on ${method} ${urlPath}: ${resA.status} vs ${resB.status} | A=${JSON.stringify(resA.body)} | B=${JSON.stringify(resB.body)}`);
     assert(resA.status < 400, `Unexpected error status ${resA.status} on ${method} ${urlPath}: ${JSON.stringify(resA.body)}`);
@@ -502,6 +553,11 @@ async function runPartB(baseUrlA, baseUrlB, token, fixtures) {
   });
   await both('PUT', '/api/reports/cash-ledger/opening-balance', { amount: 12000 });
 
+  // 7b. Salesman role write parity on PATCH /api/products/:id/rent (must match baseline)
+  const originalRent = Number(p1.rent);
+  await both('PATCH', `/api/products/${p1.id}/rent`, { rent: originalRent + 100 }, salesmanToken);
+  await both('PATCH', `/api/products/${p1.id}/rent`, { rent: originalRent }, adminToken);
+
   // 8. Bulk delete preview & delete booking 1 (now cancelled)
   await both('GET', '/api/bookings/by-date-range/preview?start_date=2030-05-01&end_date=2030-05-03&status=cancelled,completed');
   await both('POST', '/api/bookings/by-ids/delete', { ids: [b1.id] });
@@ -593,6 +649,9 @@ async function diffAllPostgresTables() {
 }
 
 async function main() {
+  runInvarianceChecks();
+  console.log('🛡️  Invariance guard passed (frozen golden checksum + layer + migration + .env checks).');
+
   const skipRestore = process.argv.includes('--skip-restore');
 
   if (!skipRestore) {
@@ -603,9 +662,15 @@ async function main() {
 
   const fixtures = await getDbFixtures(BASELINE_DB);
   assert(fixtures.admin, 'No admin user found in baseline DB');
+  assert(fixtures.salesman, 'No salesman user found in baseline DB');
 
-  const token = jwt.sign(
+  const adminToken = jwt.sign(
     { userId: fixtures.admin.id, role: fixtures.admin.role, name: fixtures.admin.name },
+    JWT_SECRET,
+    { expiresIn: '1h' }
+  );
+  const salesmanToken = jwt.sign(
+    { userId: fixtures.salesman.id, role: fixtures.salesman.role, name: fixtures.salesman.name },
     JWT_SECRET,
     { expiresIn: '1h' }
   );
@@ -623,8 +688,9 @@ async function main() {
       waitForHealth(baseUrlB, childB, 'refactor'),
     ]);
 
-    await runPartA(baseUrlA, baseUrlB, token, fixtures);
-    await runPartB(baseUrlA, baseUrlB, token, fixtures);
+    await runPartA(baseUrlA, baseUrlB, adminToken, fixtures);
+    await runRoleParityCheck(baseUrlA, baseUrlB, adminToken, salesmanToken, fixtures);
+    await runPartB(baseUrlA, baseUrlB, adminToken, salesmanToken, fixtures);
 
     console.log('\n🎉 TWIN-DB DIFFERENTIAL REPLAY PASSED WITH ZERO DIFF!');
   } finally {

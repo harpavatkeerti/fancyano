@@ -30,6 +30,11 @@
    - `backend/.env` has `SMTP_HOST`/`SMTP_USER`/`SMTP_PASS` cleared (disabled). Never add real SMTP credentials; always mock `nodemailer` / `notificationService` in tests.
    - No payment/SMS/WhatsApp Cloud APIs exist. In Playwright tests, stub `window.open` so `https://wa.me/...` links never open externally.
    - `storage/uploads/products/` is intentionally empty in `app-refactor` (no real images needed; never symlink `app/storage/`).
+8. **Strict Zero-Behavior-Change Invariance (Enforced Automatically):**
+   - Refactors must **never** alter HTTP status codes, role/permission checks (`requireRole`), validation rules, API response shapes, or `database/schema.sql` unless explicitly approved in a dedicated non-refactor PR.
+   - `backend/src/goldenCharacterization.test.js` is **frozen at PR #1 (`60ba0c8`)**. Never rewrite existing golden assertions to pass a refactor; put new PR-specific tests in separate test files.
+   - `backend/scripts/checkInvarianceGuard.js` (`npm run verify:guard`) enforces the golden-file freeze and Layer 3 cleanups (`routes/products.js` & `routes/reports.js` free of `pool`).
+   - `backend/scripts/twinDbReplay.js` enforces **multi-role parity** (`admin`, `salesman`, and unauthenticated) across shared/restricted endpoints plus `PATCH /api/products/:id/rent` so permission drift fails Twin-DB Replay immediately.
 
 ---
 
@@ -101,18 +106,20 @@ Replaying `booking_activity_log` alone cannot reconstruct `prod` from an empty D
 ## Phase 2: Backend Layer Cleanup, Security & DRY (No Frontend Changes Yet)
 
 ### PR 2: Enforce Layer 2/3 Separation, Fix SQL Injection & Fix Broken Report Exports
-**Goal:** Restore strict Router → Service → DB separation and fix latent bugs without altering working API contracts.
+**Goal:** Restore strict Router → Service → DB separation and fix SQL injection / crashed exports without altering existing runtime permissions, status codes, or schema files.
 - **Layer 3 → Layer 2 cleanup:**
-  - `backend/src/routes/products.js`: Remove direct `pool` import; move `PATCH /:id/rent` DB update into `productService.updateRent(id, rent)` (Layer 2) and add `requireRole('admin')` on the route (Layer 3).
+  - `backend/src/routes/products.js`: Remove direct `pool` import; move `PATCH /:id/rent` DB update into `productService.updateRent(productId, rent)` (Layer 2) while preserving exact baseline role access (no permission behavior change).
   - `backend/src/routes/reports.js`: Move `PUT /cash-ledger/opening-balance` JSON construction and `settingsService` upsert out of the route handler into `reportService.setCashOpeningBalance({ amount, setBy })`.
 - **SQL parameterization (Layer 2):**
   - Replace string-interpolated `'${start_date}'` / `'${end_date}'` with `$n` bound parameters in `reportService.js` (`getCustomerReport`, `getInventoryUtilization`, `getExchangeCancellationAnalytics`, `getProfitAndLossMonthly`).
 - **Fix broken report exports:**
   - `backend/src/routes/reports.js` (`fetchModuleData`): Pass `dead_products` from `getDeadInventory()` and `items` from `getSalesmanPerformance()` to `reportExportService` (which expects arrays).
-- **Schema/migration alignment (Layer 1):**
-  - Sync `database/schema.sql` with `owner_drawings` table and `product_types.code_prefix` column.
-  - Resolve duplicate `068_` migration prefix (`068_create_owner_drawings.sql` vs `068_customer_measurement_profiles.sql`) if automated migration ordering requires unique prefixes.
-- **Verification Gate:** All Jest + golden tests pass with identical outputs for valid inputs; Twin-DB Differential Read + Write Replay passes with zero DB/API diff (aside from intentionally fixed SQL-injection/export/permission cases); new tests confirm export outputs for `dead` & `salesman`, parameterization safety, and `403` for non-admin on `PATCH /api/products/:id/rent`.
+- **Duplicate migration cleanup (Layer 1):**
+  - Resolve duplicate `068_` migration prefix (`068_create_owner_drawings.sql` → `069_create_owner_drawings.sql`). Leave `database/schema.sql` untouched.
+- **Invariance guardrails:**
+  - Freeze `backend/src/goldenCharacterization.test.js` via `backend/scripts/checkInvarianceGuard.js` (`npm run verify:guard`).
+  - Extend `backend/scripts/twinDbReplay.js` with multi-role parity (`admin`, `salesman`, unauthenticated) and `PATCH /api/products/:id/rent` verification.
+- **Verification Gate:** All Jest + frozen golden tests pass; `npm run verify:guard` passes; Twin-DB Differential Read, Role-Parity, and Write Replay pass with zero diff; Playwright E2E passes.
 
 ### PR 3: Modularize `reportService.js` & Deduplicate Backend Services (Facade Pattern)
 **Goal:** Split monolithic `reportService.js` (2,165 lines) and eliminate duplicated service queries/logic while keeping every public service signature and HTTP response identical.
