@@ -1438,4 +1438,62 @@ describe('ChargeAccountingService', () => {
       expect(parseFloat(sec1.rows[0].paid_amount)).toBe(100);
     });
   });
+
+  describe('_reversePaymentInternal — reverse priority order', () => {
+    it('reverses security -> fees -> penalties -> transport -> rent in reverse order', async () => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+
+        // Reset paid_amount across all products on this booking, then pay product[0] only
+        await client.query(
+          `UPDATE product_charges SET paid_amount = 0 WHERE booking_product_id = ANY($1)`,
+          [testProductIds]
+        );
+        await client.query(
+          `INSERT INTO product_charges (booking_product_id, charge_type, due_amount, paid_amount)
+           VALUES ($1, 'late_fee', 200, 200), ($1, 'exchange_penalty', 300, 300)`,
+          [testProductIds[0]]
+        );
+        await client.query(
+          `UPDATE product_charges SET paid_amount = due_amount WHERE booking_product_id = $1 AND charge_type IN ('rent', 'security')`,
+          [testProductIds[0]]
+        );
+        const beforeRows = await client.query(
+          `SELECT charge_type, due_amount, paid_amount FROM product_charges WHERE booking_product_id = $1`,
+          [testProductIds[0]]
+        );
+        const beforeByType = Object.fromEntries(beforeRows.rows.map((r) => [r.charge_type, parseFloat(r.paid_amount)]));
+
+        await client.query(
+          `UPDATE bookings SET transport_charge = 100, transport_paid = 100 WHERE id = $1`,
+          [testBookingId]
+        );
+
+        // Reverse total of security + fee(200) + penalty(300) + transport(100) + partial rent(400)
+        const reverseTotal = beforeByType.security + 200 + 300 + 100 + 400;
+        await chargeAccountingService._reversePaymentInternal(testBookingId, reverseTotal, client);
+
+        const chargesAfter = await client.query(
+          `SELECT charge_type, due_amount, paid_amount FROM product_charges WHERE booking_product_id = $1`,
+          [testProductIds[0]]
+        );
+        const byType = Object.fromEntries(chargesAfter.rows.map((r) => [r.charge_type, parseFloat(r.paid_amount)]));
+        expect(byType.security).toBe(0);
+        expect(byType.late_fee).toBe(0);
+        expect(byType.exchange_penalty).toBe(0);
+        expect(byType.rent).toBe(beforeByType.rent - 400);
+
+        const bkAfter = await client.query('SELECT transport_paid FROM bookings WHERE id = $1', [testBookingId]);
+        expect(parseFloat(bkAfter.rows[0].transport_paid)).toBe(0);
+
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    });
+  });
 });

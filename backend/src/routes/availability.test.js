@@ -262,4 +262,54 @@ describe('Availability Routes', () => {
       expect(response.body.conflicts).toEqual([]);
     });
   });
+
+  describe('POST /availability/check-tight-schedule & /urgent-bulk', () => {
+    const availabilityService = require('../services/availabilityService');
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('POST /check-tight-schedule validates products array and delegates to service', async () => {
+      const badRes = await request(app).post('/availability/check-tight-schedule').send({});
+      expect(badRes.status).toBe(400);
+
+      jest.spyOn(availabilityService, 'checkTightScheduleForProducts').mockResolvedValueOnce({
+        has_tight_schedule: false,
+        conflicts: [],
+      });
+      const okRes = await request(app)
+        .post('/availability/check-tight-schedule')
+        .send({ products: [{ product_id: 1, booked_from: '2026-06-01', booked_to: '2026-06-03' }] });
+      expect(okRes.status).toBe(200);
+      expect(okRes.body.has_tight_schedule).toBe(false);
+
+      jest.spyOn(availabilityService, 'checkTightScheduleForProducts').mockRejectedValueOnce(new Error('Fail'));
+      expect((await request(app).post('/availability/check-tight-schedule').send({ products: [{}] })).status).toBe(500);
+    });
+
+    it('POST /urgent-bulk validates booking_ids, passes date window options, and handles 500', async () => {
+      const badRes = await request(app).post('/availability/urgent-bulk').send({ booking_ids: [] });
+      expect(badRes.status).toBe(400);
+
+      const spy = jest.spyOn(availabilityService, 'checkTightScheduleBulk').mockResolvedValueOnce({
+        10: { is_urgent: true, reasons: ['tight'], conflicts: [] },
+      });
+
+      const okRes = await request(app)
+        .post('/availability/urgent-bulk')
+        .send({ booking_ids: [10], start_date: '2026-06-01', end_date: '2026-06-07' });
+      expect(okRes.status).toBe(200);
+      expect(spy).toHaveBeenCalledWith([10], { windowStart: '2026-06-01', windowEnd: '2026-06-07' });
+
+      const noWinRes = await request(app)
+        .post('/availability/urgent-bulk')
+        .send({ booking_ids: [10] });
+      expect(noWinRes.status).toBe(200);
+      expect(spy).toHaveBeenCalledWith([10], {});
+
+      spy.mockRejectedValueOnce(new Error('DB err'));
+      expect((await request(app).post('/availability/urgent-bulk').send({ booking_ids: [10] })).status).toBe(500);
+    });
+  });
 });

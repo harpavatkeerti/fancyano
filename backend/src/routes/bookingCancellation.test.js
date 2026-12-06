@@ -67,7 +67,7 @@ describe('Booking Cancellation Routes', () => {
       await pool.query(`DELETE FROM bookings WHERE id = $1`, [testBookingId]);
     }
     await pool.query(`DELETE FROM products WHERE code IN ('TEST-CANCEL-001', 'TEST-CANCEL-PREV-002')`);
-    await pool.query(`DELETE FROM rental_policies WHERE policy_key IN ('test_cancellation_0_1', 'test_cancellation_2_3')`);
+    await pool.query(`DELETE FROM rental_policies WHERE policy_key LIKE 'test_%'`);
     // Re-activate real policies
     await pool.query(`UPDATE rental_policies SET is_active = true WHERE policy_key NOT LIKE 'test_%'`);
   });

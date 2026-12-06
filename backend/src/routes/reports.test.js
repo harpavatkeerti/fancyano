@@ -321,4 +321,157 @@ describe('Reports Routes', () => {
       expect(response.status).toBe(403);
     });
   });
+
+  // ── Cash Ledger, Opening Balance, Analytics, P&L, Dashboard Widgets & Export/Share ──
+  describe('Cash Ledger, Analytics, P&L, Dashboard Widgets & Export/Share', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const notificationService = require('../services/notificationService');
+    const settingsService = require('../services/settingsService');
+
+    let origOb = null;
+
+    beforeAll(async () => {
+      origOb = await settingsService.getByKey('cash_opening_balance');
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    afterAll(async () => {
+      if (origOb) {
+        await settingsService.update('cash_opening_balance', { setting_value: origOb.setting_value });
+      } else {
+        await pool.query("DELETE FROM settings WHERE setting_key = 'cash_opening_balance'");
+      }
+    });
+
+    test('GET /reports/cash-ledger & PUT /reports/cash-ledger/opening-balance (create + update + 400 + 403)', async () => {
+      await pool.query("DELETE FROM settings WHERE setting_key = 'cash_opening_balance'");
+
+      expect((await request(salesmanApp).get('/reports/cash-ledger')).status).toBe(403);
+      expect((await request(salesmanApp).put('/reports/cash-ledger/opening-balance').send({ amount: 100 })).status).toBe(403);
+
+      expect((await request(app).put('/reports/cash-ledger/opening-balance').send({})).status).toBe(400);
+      expect((await request(app).put('/reports/cash-ledger/opening-balance').send({ amount: 'abc' })).status).toBe(400);
+
+      // Create path
+      const createRes = await request(app)
+        .put('/reports/cash-ledger/opening-balance')
+        .send({ amount: 5000.4 });
+      expect(createRes.status).toBe(200);
+      expect(JSON.parse(createRes.body.setting_value).amount).toBe(5000);
+
+      // Update path
+      const updateRes = await request(app)
+        .put('/reports/cash-ledger/opening-balance')
+        .send({ amount: 7500 });
+      expect(updateRes.status).toBe(200);
+      expect(JSON.parse(updateRes.body.setting_value).amount).toBe(7500);
+
+      const ledgerRes = await request(app).get('/reports/cash-ledger');
+      expect(ledgerRes.status).toBe(200);
+      expect(ledgerRes.body).toHaveProperty('opening_balance', 7500);
+      expect(ledgerRes.body).toHaveProperty('entries');
+      expect(ledgerRes.body).toHaveProperty('closing_balance');
+    });
+
+    test('GET /sub-category-revenue, /inventory-utilization, /exchange-cancellation-analytics, /seasonal-demand, /pnl, /pnl/monthly, /category-bookings, /dashboard-rental-trend', async () => {
+      const subCat = await request(app).get('/reports/sub-category-revenue');
+      expect(subCat.status).toBe(200);
+      expect(subCat.body).toHaveProperty('items');
+      expect(subCat.body).toHaveProperty('totals');
+
+      const util = await request(app).get('/reports/inventory-utilization');
+      expect(util.status).toBe(200);
+      expect(util.body).toHaveProperty('overall');
+
+      const exCancel = await request(app).get('/reports/exchange-cancellation-analytics');
+      expect(exCancel.status).toBe(200);
+      expect(exCancel.body).toHaveProperty('overview');
+
+      const seasonal = await request(app).get('/reports/seasonal-demand');
+      expect(seasonal.status).toBe(200);
+      expect(seasonal.body).toHaveProperty('heatmap');
+
+      const pnl = await request(app).get('/reports/pnl');
+      expect(pnl.status).toBe(200);
+      expect(pnl.body).toHaveProperty('net_revenue');
+
+      const pnlMonthly = await request(app).get('/reports/pnl/monthly?fy_start_year=2025');
+      expect(pnlMonthly.status).toBe(200);
+      expect(pnlMonthly.body).toHaveLength(12);
+
+      const catBookings = await request(app).get('/reports/category-bookings?days=30');
+      expect(catBookings.status).toBe(200);
+      expect(Array.isArray(catBookings.body)).toBe(true);
+
+      const rentalTrend = await request(app).get('/reports/dashboard-rental-trend?days=7');
+      expect(rentalTrend.status).toBe(200);
+      expect(rentalTrend.body).toHaveLength(7);
+    });
+
+    test('GET /reports/export/:module/csv & /pdf cover all modules and document current dead/salesman characterization', async () => {
+      expect((await request(app).get('/reports/export/invalid-mod/csv')).status).toBe(400);
+      expect((await request(app).get('/reports/export/invalid-mod/pdf')).status).toBe(400);
+
+      for (const mod of ['ledger', 'rental', 'charges', 'security', 'expenses', 'purchases', 'customers', 'products', 'pnl', 'booking-details']) {
+        const csvRes = await request(app).get(`/reports/export/${mod}/csv`);
+        expect(csvRes.status).toBe(200);
+        expect(csvRes.headers['content-type']).toContain('text/csv');
+      }
+
+      // Characterization: in PR 1 baseline, fetchModuleData returns raw { total_products, dead_products } and { commission_rate, items }
+      const deadCsv = await request(app).get('/reports/export/dead/csv');
+      expect(deadCsv.status).toBe(200);
+      const salesmanCsv = await request(app).get('/reports/export/salesman/csv');
+      expect(salesmanCsv.status).toBe(200);
+
+      const pdfRes = await request(app).get('/reports/export/pnl/pdf');
+      expect(pdfRes.status).toBe(200);
+      expect(pdfRes.headers['content-type']).toContain('application/pdf');
+    });
+
+    test('POST /reports/share/email & /share/whatsapp validate, mock notificationService, and clean up', async () => {
+      expect((await request(app).post('/reports/share/email').send({ module: 'pnl' })).status).toBe(400);
+
+      jest.spyOn(notificationService, 'isEmailConfigured').mockReturnValueOnce({
+        configured: false,
+        error: 'SMTP disabled',
+      });
+      expect((await request(app).post('/reports/share/email').send({ module: 'pnl', email: 'a@b.com' })).status).toBe(400);
+
+      jest.spyOn(notificationService, 'isEmailConfigured').mockReturnValueOnce({ configured: true });
+      expect((await request(app).post('/reports/share/email').send({ module: 'nope', email: 'a@b.com' })).status).toBe(400);
+
+      jest.spyOn(notificationService, 'isEmailConfigured').mockReturnValueOnce({ configured: true });
+      jest.spyOn(notificationService, 'sendReportEmail').mockResolvedValueOnce({ success: true, messageId: 'mock-id' });
+      const mailOk = await request(app).post('/reports/share/email').send({
+        module: 'pnl',
+        email: 'a@b.com',
+        start_date: '2026-04-01',
+        end_date: '2026-04-30',
+      });
+      expect(mailOk.status).toBe(200);
+      expect(mailOk.body.success).toBe(true);
+
+      expect((await request(app).post('/reports/share/whatsapp').send({})).status).toBe(400);
+      expect((await request(app).post('/reports/share/whatsapp').send({ module: 'nope' })).status).toBe(400);
+
+      const waOk = await request(app).post('/reports/share/whatsapp').send({
+        module: 'pnl',
+        start_date: '2026-04-01',
+        end_date: '2026-04-30',
+      });
+      expect(waOk.status).toBe(200);
+      expect(waOk.body.success).toBe(true);
+      expect(waOk.body.url).toContain('/uploads/');
+
+      const persistentFile = path.join(__dirname, '../../storage/uploads', waOk.body.fileName);
+      if (fs.existsSync(persistentFile)) {
+        fs.unlinkSync(persistentFile);
+      }
+    });
+  });
 });

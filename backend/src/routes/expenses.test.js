@@ -241,5 +241,78 @@ describe('Expenses Routes', () => {
       expect(response.status).toBe(200);
       expect(response.body.id).toBe(createRes.body.id);
     });
+
+    test('should return 404 when updating or deleting non-existent expense', async () => {
+      expect((await request(app).put('/expenses/9999999').send({ amount: 200 })).status).toBe(404);
+      expect((await request(app).delete('/expenses/9999999')).status).toBe(404);
+    });
+  });
+
+  describe('GET /expenses/daily & /recurring routes', () => {
+    afterEach(async () => {
+      await pool.query("DELETE FROM recurring_expenses WHERE created_by LIKE $1", [`${prefix}%`]);
+    });
+
+    test('GET /expenses/daily returns daily totals', async () => {
+      await request(app).post('/expenses').send({ category: 'DailyTest', amount: 400, expense_date: '2026-04-01' });
+      const res = await request(app).get('/expenses/daily').query({ start_date: '2026-04-01', end_date: '2026-04-30' });
+      expect(res.status).toBe(200);
+      expect(Array.isArray(res.body)).toBe(true);
+    });
+
+    test('recurring CRUD, activate, deactivate, approve, reject, process, and delete', async () => {
+      const createSalesman = await request(salesmanApp)
+        .post('/expenses/recurring')
+        .send({ category: 'WiFi', amount: 800, description: 'Fiber', next_due_date: '2026-04-01' });
+      expect(createSalesman.status).toBe(201);
+      expect(createSalesman.body.approval_status).toBe('pending');
+      const recId = createSalesman.body.id;
+
+      // Salesman cannot approve or reject
+      expect((await request(salesmanApp).put(`/expenses/recurring/${recId}/approve`)).status).toBe(403);
+      expect((await request(salesmanApp).put(`/expenses/recurring/${recId}/reject`)).status).toBe(403);
+
+      // Admin approves
+      const approveRes = await request(app).put(`/expenses/recurring/${recId}/approve`);
+      expect(approveRes.status).toBe(200);
+      expect(approveRes.body.approval_status).toBe('approved');
+
+      // Double-approve returns 400
+      expect((await request(app).put(`/expenses/recurring/${recId}/approve`)).status).toBe(400);
+
+      // List recurring
+      const listRes = await request(app).get('/expenses/recurring');
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.some((r) => r.id === recId)).toBe(true);
+
+      // Deactivate and activate
+      const deactRes = await request(app).put(`/expenses/recurring/${recId}/deactivate`);
+      expect(deactRes.status).toBe(200);
+      expect(deactRes.body.is_active).toBe(false);
+
+      const actRes = await request(app).put(`/expenses/recurring/${recId}/activate`);
+      expect(actRes.status).toBe(200);
+      expect(actRes.body.is_active).toBe(true);
+
+      // Process due recurring
+      const procRes = await request(app).post('/expenses/recurring/process');
+      expect(procRes.status).toBe(200);
+      expect(procRes.body).toHaveProperty('processed');
+
+      // Create another pending recurring to test reject
+      const create2 = await request(salesmanApp)
+        .post('/expenses/recurring')
+        .send({ category: 'Cleaning', amount: 500 });
+      const rejectRes = await request(app).put(`/expenses/recurring/${create2.body.id}/reject`);
+      expect(rejectRes.status).toBe(200);
+      expect(rejectRes.body.approval_status).toBe('rejected');
+
+      // Delete recurring
+      const delRes = await request(app).delete(`/expenses/recurring/${recId}`);
+      expect(delRes.status).toBe(200);
+      expect((await request(app).delete(`/expenses/recurring/${recId}`)).status).toBe(404);
+      expect((await request(app).put(`/expenses/recurring/9999999/activate`)).status).toBe(404);
+      expect((await request(app).put(`/expenses/recurring/9999999/deactivate`)).status).toBe(404);
+    });
   });
 });

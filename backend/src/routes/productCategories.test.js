@@ -360,4 +360,94 @@ describe('Product Categories - Code Prefix & Next Code', () => {
       await pool.query(`DELETE FROM product_types WHERE id IN ($1, $2)`, [type1Id, type2Id]);
     });
   });
+
+  describe('Category & Type Route CRUD + Error Handling', () => {
+    const productCategoriesService = require('../services/productCategoriesService');
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('POST / PUT /:id DELETE /:id covers category CRUD and error statuses', async () => {
+      const createRes = await request(app)
+        .post('/product-categories')
+        .send({ name: 'RouteTestCat', display_order: 50 });
+      expect(createRes.status).toBe(201);
+      const catId = createRes.body.id;
+
+      const dupRes = await request(app)
+        .post('/product-categories')
+        .send({ name: 'RouteTestCat' });
+      expect(dupRes.status).toBe(409);
+
+      const updRes = await request(app)
+        .put(`/product-categories/${catId}`)
+        .send({ name: 'RouteTestCatRenamed', display_order: 51 });
+      expect(updRes.status).toBe(200);
+      expect(updRes.body.name).toBe('RouteTestCatRenamed');
+
+      const missingUpd = await request(app)
+        .put('/product-categories/9999999')
+        .send({ name: 'Nope' });
+      expect(missingUpd.status).toBe(404);
+
+      const typeRes = await request(app)
+        .post(`/product-categories/${catId}/types`)
+        .send({ name: 'RouteTestType', size_type: 'standard' });
+      expect(typeRes.status).toBe(201);
+      const tId = typeRes.body.id;
+
+      const delTypeRes = await request(app).delete(`/product-categories/types/${tId}`);
+      expect(delTypeRes.status).toBe(200);
+
+      const delCatRes = await request(app).delete(`/product-categories/${catId}`);
+      expect(delCatRes.status).toBe(200);
+
+      await pool.query('DELETE FROM product_types WHERE id = $1', [tId]);
+      await pool.query('DELETE FROM product_categories WHERE id = $1', [catId]);
+    });
+
+    it('maps service 23505 and 500 errors across productCategories routes', async () => {
+      jest.spyOn(productCategoriesService, 'getAll').mockRejectedValueOnce(new Error('DB fail'));
+      expect((await request(app).get('/product-categories')).status).toBe(500);
+
+      jest.spyOn(productCategoriesService, 'create').mockRejectedValueOnce({ code: '23505' });
+      expect((await request(app).post('/product-categories').send({ name: 'X' })).status).toBe(409);
+      jest.spyOn(productCategoriesService, 'create').mockRejectedValueOnce(new Error('DB fail'));
+      expect((await request(app).post('/product-categories').send({ name: 'X' })).status).toBe(500);
+
+      jest.spyOn(productCategoriesService, 'update').mockRejectedValueOnce({ code: '23505' });
+      expect((await request(app).put('/product-categories/1').send({ name: 'X' })).status).toBe(409);
+      jest.spyOn(productCategoriesService, 'update').mockRejectedValueOnce(new Error('DB fail'));
+      expect((await request(app).put('/product-categories/1').send({ name: 'X' })).status).toBe(500);
+
+      jest.spyOn(productCategoriesService, 'delete').mockRejectedValueOnce({ status: 404, message: 'Not found' });
+      expect((await request(app).delete('/product-categories/1')).status).toBe(404);
+      jest.spyOn(productCategoriesService, 'delete').mockRejectedValueOnce(new Error('DB fail'));
+      expect((await request(app).delete('/product-categories/1')).status).toBe(500);
+
+      jest.spyOn(productCategoriesService, 'getNextCode').mockRejectedValueOnce(new Error('DB fail'));
+      expect((await request(app).get('/product-categories/next-code?type_name=X')).status).toBe(500);
+
+      jest.spyOn(productCategoriesService, 'addType').mockRejectedValueOnce({ code: '23505' });
+      expect((await request(app).post('/product-categories/1/types').send({ name: 'X', size_type: 'standard' })).status).toBe(409);
+      jest.spyOn(productCategoriesService, 'addType').mockRejectedValueOnce(new Error('DB fail'));
+      expect((await request(app).post('/product-categories/1/types').send({ name: 'X', size_type: 'standard' })).status).toBe(500);
+
+      jest.spyOn(productCategoriesService, 'addNeutralType').mockRejectedValueOnce({ code: '23505' });
+      expect((await request(app).post('/product-categories/neutral-types').send({ name: 'X', size_type: 'none' })).status).toBe(409);
+      jest.spyOn(productCategoriesService, 'addNeutralType').mockRejectedValueOnce(new Error('DB fail'));
+      expect((await request(app).post('/product-categories/neutral-types').send({ name: 'X', size_type: 'none' })).status).toBe(500);
+
+      jest.spyOn(productCategoriesService, 'updateType').mockRejectedValueOnce({ code: '23505' });
+      expect((await request(app).put('/product-categories/types/1').send({ name: 'X' })).status).toBe(409);
+      jest.spyOn(productCategoriesService, 'updateType').mockRejectedValueOnce(new Error('DB fail'));
+      expect((await request(app).put('/product-categories/types/1').send({ name: 'X' })).status).toBe(500);
+
+      jest.spyOn(productCategoriesService, 'deleteType').mockRejectedValueOnce({ status: 404, message: 'Not found' });
+      expect((await request(app).delete('/product-categories/types/1')).status).toBe(404);
+      jest.spyOn(productCategoriesService, 'deleteType').mockRejectedValueOnce(new Error('DB fail'));
+      expect((await request(app).delete('/product-categories/types/1')).status).toBe(500);
+    });
+  });
 });

@@ -400,5 +400,38 @@ describe('ExpenseService', () => {
 
       expect(futureEntries.length).toBe(0);
     });
+
+    test('getDailyTotals, listRecurring(active_only), activate/deactivate, deleteRecurring', async () => {
+      await expenseService.create({
+        category: 'DailySvc',
+        amount: 750,
+        expense_date: '2026-04-02',
+        recorded_by: `${prefix}_adm`,
+        user_role: 'admin',
+      });
+      const daily = await expenseService.getDailyTotals({ start_date: '2026-04-01', end_date: '2026-04-30' });
+      expect(daily.some((d) => Number(d.total) >= 750)).toBe(true);
+
+      const rec = await expenseService.createRecurring({
+        category: 'PauseTest',
+        amount: 600,
+        created_by: `${prefix}_adm`,
+        user_role: 'admin',
+        next_due_date: '2020-01-01',
+      });
+      await expenseService.deactivateRecurring(rec.id);
+      const activeOnly = await expenseService.listRecurring({ active_only: true });
+      expect(activeOnly.some((r) => r.id === rec.id)).toBe(false);
+
+      const reactivated = await expenseService.activateRecurring(rec.id);
+      expect(reactivated.is_active).toBe(true);
+
+      const deleted = await expenseService.deleteRecurring(rec.id);
+      expect(deleted.id).toBe(rec.id);
+
+      await expect(expenseService.deleteRecurring(9999999)).rejects.toMatchObject({ status: 404 });
+      await expect(expenseService.activateRecurring(9999999)).rejects.toMatchObject({ status: 404 });
+      await expect(expenseService.deactivateRecurring(9999999)).rejects.toMatchObject({ status: 404 });
+    });
   });
 });

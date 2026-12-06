@@ -575,4 +575,42 @@ describe('ProductService', () => {
         .toThrow('Product is already available');
     });
   });
+
+  describe('_processImages, _deleteOldImages, and includeArchived', () => {
+    it('normalizes URL strings in _processImages and deletes images in _deleteOldImages', async () => {
+      const multi = await productService._processImages(
+        ['http://localhost:3101/uploads/products/a.jpg', '/uploads/products/b.jpg'],
+        null,
+        'CODE1'
+      );
+      expect(JSON.parse(multi)).toEqual(['/uploads/products/a.jpg', '/uploads/products/b.jpg']);
+
+      const single = await productService._processImages(null, 'http://localhost:3101/uploads/products/c.jpg', 'CODE2');
+      expect(single).toBe('/uploads/products/c.jpg');
+
+      const imageStorage = require('./imageStorage');
+      await productService._deleteOldImages(JSON.stringify(['/uploads/products/a.jpg', '/uploads/products/b.jpg']));
+      expect(imageStorage.deleteImage).toHaveBeenCalledWith('/uploads/products/a.jpg');
+      expect(imageStorage.deleteImage).toHaveBeenCalledWith('/uploads/products/b.jpg');
+
+      await productService._deleteOldImages('/uploads/products/c.jpg');
+      expect(imageStorage.deleteImage).toHaveBeenCalledWith('/uploads/products/c.jpg');
+    });
+
+    it('getProducts includes archived products only when includeArchived=true', async () => {
+      const res = await pool.query(
+        `INSERT INTO products (code, name, rent, security_deposit, status)
+         VALUES ('TEST-PROD-ARCH-LIST', 'Archived List Test', 1000, 500, 'archived') RETURNING id`
+      );
+      const archId = res.rows[0].id;
+
+      const activeOnly = await productService.getProducts({ search: 'TEST-PROD-ARCH-LIST', includeArchived: false });
+      expect(activeOnly.some((p) => p.id === archId)).toBe(false);
+
+      const withArchived = await productService.getProducts({ search: 'TEST-PROD-ARCH-LIST', includeArchived: true });
+      expect(withArchived.some((p) => p.id === archId)).toBe(true);
+
+      await pool.query('DELETE FROM products WHERE id = $1', [archId]);
+    });
+  });
 });

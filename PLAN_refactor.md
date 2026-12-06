@@ -26,6 +26,10 @@
    - **Layer 2 — Service (`backend/src/services/*`, `backend/src/utils/*`):** **All** business logic, calculations, state transitions, validations, transactions, and parameterized SQL queries.
    - **Layer 3 — Router & Middleware (`backend/src/routes/*`, `backend/src/middleware/*`):** Auth/role enforcement (`routePermissions.js`, `requireRole`), request parsing, basic input validation, delegating to Layer 2, HTTP response formatting. **No `pool` / SQL queries and no business logic.**
    - **Layer 4 — Frontend & Shared Client (`shared/src/*`, `frontend/*`, `mobile/*`):** Typed API calls via `@rental/shared`, UI state, and presentation only. **No business rules, no domain aggregations/filtering over full tables, no raw `apiWrapper.client` calls.**
+7. **Zero External Side Effects:**
+   - `backend/.env` has `SMTP_HOST`/`SMTP_USER`/`SMTP_PASS` cleared (disabled). Never add real SMTP credentials; always mock `nodemailer` / `notificationService` in tests.
+   - No payment/SMS/WhatsApp Cloud APIs exist. In Playwright tests, stub `window.open` so `https://wa.me/...` links never open externally.
+   - `storage/uploads/products/` is intentionally empty in `app-refactor` (no real images needed; never symlink `app/storage/`).
 
 ---
 
@@ -90,6 +94,7 @@ Replaying `booking_activity_log` alone cannot reconstruct `prod` from an empty D
     - Replays the full write-mutation workflow suite against both scratch clones and diffs all PostgreSQL tables row-by-row (ignoring volatile `created_at`/`updated_at` timestamps).
   - Verify `main` vs. `refactor` at PR 1 yields **zero diff** (sanity check of the harness itself).
 - **Exit Gate for Phase 1:** Backend coverage target met, all Jest tests green on `rental_db_test`, Twin-DB Differential Replay harness verified with zero diff, `shared` build + `frontend` `tsc --noEmit` + `next build` green, and all Playwright baseline flows green.
+- **Exit Gate for Phase 1:** Backend coverage target met, all Jest tests green on `rental_db_refactor_test`, Twin-DB Differential Replay harness verified with zero diff, `next build` green, and all Playwright baseline flows green. *(Baseline TS note: `@rental/shared` is consumed directly via `shared/index.ts`; `cd shared && npm run build` and `frontend` `npx tsc --noEmit` have pre-existing baseline errors such as `TS2688` for `minimatch`/`react-native`, and `next.config.js` sets `ignoreBuildErrors: true`. Do not get sidetracked fixing unrelated baseline TS config in PR 1; verify frontend builds with `next build`.)*
 
 ---
 
