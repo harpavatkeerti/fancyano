@@ -286,6 +286,33 @@ class ProductService {
   }
 
   /**
+   * Update a product's base rent amount.
+   * @param {number} productId - Product ID
+   * @param {number} rent - New rent amount (must be > 0)
+   * @returns {Promise<Object>} - Updated raw product row
+   */
+  async updateRent(productId, rent) {
+    if (!rent || Number(rent) <= 0) {
+      const err = new Error('Valid rent amount is required');
+      err.status = 400;
+      throw err;
+    }
+
+    const result = await pool.query(
+      'UPDATE products SET rent = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
+      [rent, productId]
+    );
+
+    if (result.rows.length === 0) {
+      const err = new Error('Product not found');
+      err.status = 404;
+      throw err;
+    }
+
+    return result.rows[0];
+  }
+
+  /**
    * Archive a product (soft-delete).
    * Blocked if the product has any active (non-cancelled, non-completed, non-exchanged) bookings.
    * @param {number} productId - Product ID

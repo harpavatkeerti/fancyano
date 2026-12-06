@@ -286,5 +286,54 @@ describe('ReportService — Advanced Modules & Characterization', () => {
     expect(trend[trend.length - 1]).toHaveProperty('date');
     expect(Number(trend[trend.length - 1].amount)).toBeGreaterThanOrEqual(3000);
   });
+
+  it('setCashOpeningBalance validates and upserts setting via settingsService', async () => {
+    await expect(reportService.setCashOpeningBalance({ amount: null })).rejects.toMatchObject({ status: 400 });
+    await expect(reportService.setCashOpeningBalance({ amount: 'not-a-number' })).rejects.toMatchObject({ status: 400 });
+
+    const saved = await pool.query("SELECT * FROM settings WHERE setting_key = 'cash_opening_balance'");
+    try {
+      await pool.query("DELETE FROM settings WHERE setting_key = 'cash_opening_balance'");
+      const created = await reportService.setCashOpeningBalance({ amount: 1500.4 });
+      expect(JSON.parse(created.setting_value)).toMatchObject({ amount: 1500, set_by: 'admin' });
+
+      const updated = await reportService.setCashOpeningBalance({ amount: 3200, setBy: 'Owner' });
+      expect(JSON.parse(updated.setting_value)).toMatchObject({ amount: 3200, set_by: 'Owner' });
+    } finally {
+      if (saved.rows.length > 0) {
+        const s = saved.rows[0];
+        await pool.query(
+          `INSERT INTO settings (setting_key, setting_value, setting_type, description, category)
+           VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value`,
+          [s.setting_key, s.setting_value, s.setting_type, s.description, s.category]
+        );
+      } else {
+        await pool.query("DELETE FROM settings WHERE setting_key = 'cash_opening_balance'");
+      }
+    }
+  });
+
+  it('uses parameterized date filters safely (prevents SQL injection in customer/utilization/analytics/pnl)', async () => {
+    const qSpy = jest.spyOn(pool, 'query').mockResolvedValue({ rows: [{ total: 0, booked: 0, total_bookings: 0, exchange_penalties: 0, downgrade_penalties: 0 }] });
+    const sqli = "2026-01-01'; DROP TABLE bookings; --";
+
+    try {
+      await reportService.getCustomerReport({ limit: 10, start_date: sqli, end_date: '2026-12-31' });
+      await reportService.getInventoryUtilization({ start_date: sqli, end_date: '2026-12-31' });
+      await reportService.getExchangeCancellationAnalytics({ start_date: sqli, end_date: '2026-12-31' });
+      await reportService.getProfitAndLossMonthly("2026'; DROP TABLE bookings; --");
+
+      for (const [sql, params] of qSpy.mock.calls) {
+        expect(sql).not.toContain('DROP TABLE');
+        if (params && params.length) {
+          // Dates passed only as bound parameters
+          expect(sql).toMatch(/\$1/);
+        }
+      }
+    } finally {
+      qSpy.mockRestore();
+    }
+  });
 });
 

@@ -1,6 +1,7 @@
 const request = require('supertest');
 const express = require('express');
 const pool = require('../database/connection');
+const reportService = require('../services/reportService');
 
 const app = express();
 app.use(express.json());
@@ -422,11 +423,41 @@ describe('Reports Routes', () => {
         expect(csvRes.headers['content-type']).toContain('text/csv');
       }
 
-      // Characterization: in PR 1 baseline, fetchModuleData returns raw { total_products, dead_products } and { commission_rate, items }
+      // Verify unwrapped dead_products and items exports (CSV + PDF) fixed in PR 2
+      jest.spyOn(reportService, 'getDeadInventory').mockResolvedValueOnce({
+        total_products: 1,
+        dead_products: [{ name: 'Kurta Dead', category: 'Men', rental_price: 2000, total_bookings: 0, last_booked_date: null, idle_days: 60 }],
+      });
       const deadCsv = await request(app).get('/reports/export/dead/csv');
       expect(deadCsv.status).toBe(200);
+      expect(deadCsv.text).toContain('Kurta Dead');
+
+      jest.spyOn(reportService, 'getDeadInventory').mockResolvedValueOnce({
+        total_products: 1,
+        dead_products: [{ name: 'Kurta Dead', category: 'Men', rental_price: 2000, total_bookings: 0, last_booked_date: null, idle_days: 60 }],
+      });
+      const deadPdf = await request(app).get('/reports/export/dead/pdf');
+      expect(deadPdf.status).toBe(200);
+
+      jest.spyOn(reportService, 'getSalesmanPerformance').mockResolvedValueOnce({
+        commission_rate: 5,
+        items: [{ salesman: 'Raj', total_bookings: 3, total_revenue: 9000, total_collected: 7000, collection_rate: 78 }],
+      });
       const salesmanCsv = await request(app).get('/reports/export/salesman/csv');
       expect(salesmanCsv.status).toBe(200);
+      expect(salesmanCsv.text).toContain('Raj');
+
+      jest.spyOn(reportService, 'getSalesmanPerformance').mockResolvedValueOnce({
+        commission_rate: 5,
+        items: [{ salesman: 'Raj', total_bookings: 3, total_revenue: 9000, total_collected: 7000, collection_rate: 78 }],
+      });
+      const salesmanPdf = await request(app).get('/reports/export/salesman/pdf');
+      expect(salesmanPdf.status).toBe(200);
+
+      // Clean DB fallback when empty/undefined
+      jest.restoreAllMocks();
+      expect((await request(app).get('/reports/export/dead/csv')).status).toBe(200);
+      expect((await request(app).get('/reports/export/salesman/csv')).status).toBe(200);
 
       const pdfRes = await request(app).get('/reports/export/pnl/pdf');
       expect(pdfRes.status).toBe(200);

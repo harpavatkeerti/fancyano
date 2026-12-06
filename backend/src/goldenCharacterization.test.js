@@ -172,13 +172,19 @@ describe('Golden API Characterization Suite (PR 1 Baseline)', () => {
     });
     expect(listRes.body[0].rent_overrides).toBeUndefined();
 
-    // Document current PR 1 baseline: PATCH /:id/rent succeeds even for salesman (PR 2 adds requireRole('admin'))
-    const patchRes = await request(app)
+    // PR 2 enforces admin-only role on PATCH /:id/rent
+    const salesPatch = await request(app)
       .patch(`/api/products/${prod2Id}/rent`)
       .set('Authorization', `Bearer ${salesmanToken}`)
       .send({ rent: 14000 });
-    expect(patchRes.status).toBe(200);
-    expect(patchRes.body.rent).toBe(14000);
+    expect(salesPatch.status).toBe(403);
+
+    const adminPatch = await request(app)
+      .patch(`/api/products/${prod2Id}/rent`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ rent: 14000 });
+    expect(adminPatch.status).toBe(200);
+    expect(adminPatch.body.rent).toBe(14000);
 
     // Restore rent
     await request(app)

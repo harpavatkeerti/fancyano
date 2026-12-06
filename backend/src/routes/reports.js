@@ -82,35 +82,11 @@ router.get('/cash-ledger', requireRole('admin'), async (req, res) => {
 router.put('/cash-ledger/opening-balance', requireRole('admin'), async (req, res) => {
   try {
     const { amount } = req.body;
-    if (amount == null || isNaN(Number(amount))) {
-      return res.status(400).json({ error: 'amount is required and must be a number' });
-    }
-
-    const value = JSON.stringify({
-      amount: Math.round(Number(amount)),
-      set_date: new Date().toISOString().split('T')[0],
-      set_by: req.user.name || req.user.id || 'admin',
-    });
-
-    // Upsert: update if exists, create if not
-    const existing = await settingsService.getByKey('cash_opening_balance');
-    let setting;
-    if (existing) {
-      setting = await settingsService.update('cash_opening_balance', {
-        setting_value: value,
-        description: 'Opening cash balance for the shop cash ledger',
-      });
-    } else {
-      setting = await settingsService.create({
-        setting_key: 'cash_opening_balance',
-        setting_value: value,
-        setting_type: 'json',
-        description: 'Opening cash balance for the shop cash ledger',
-        category: 'financial',
-      });
-    }
+    const setBy = req.user.name || req.user.id || 'admin';
+    const setting = await reportService.setCashOpeningBalance({ amount, setBy });
     res.json(setting);
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ error: error.message });
     console.error('Error setting opening balance:', error);
     res.status(500).json({ error: 'Failed to set opening balance' });
   }
@@ -454,9 +430,9 @@ async function fetchModuleData(moduleName, query) {
     case 'security':  return { data: await reportService.getSecurityDepositSummary({ start_date, end_date }) };
     case 'expenses':  return { data: await expenseService.list({ start_date, end_date }) };
     case 'purchases': return { data: await purchaseService.list({ start_date, end_date }) };
-    case 'dead':      return { data: await reportService.getDeadInventory({}) };
+    case 'dead':      return { data: (await reportService.getDeadInventory({})).dead_products || [] };
     case 'customers': return { data: await reportService.getCustomerReport({ limit: 10000 }) };
-    case 'salesman':  return { data: await reportService.getSalesmanPerformance() };
+    case 'salesman':  return { data: (await reportService.getSalesmanPerformance()).items || [] };
     case 'products':  return { data: await reportService.getProductPerformance({ limit: 10000 }) };
     case 'pnl':       return { data: await reportService.getProfitAndLoss({ start_date, end_date }), isPnlSummary: true };
     case 'booking-details': return { data: await reportService.getBookingDetails({ pickup_from: start_date, pickup_to: end_date }) };

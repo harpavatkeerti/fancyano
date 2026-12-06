@@ -71,6 +71,51 @@ CREATE TABLE IF NOT EXISTS feedback (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Measurement Templates Table
+CREATE TABLE IF NOT EXISTS measurement_templates (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(100) NOT NULL UNIQUE,
+    fields JSONB NOT NULL DEFAULT '[]',
+    display_order INTEGER DEFAULT 0,
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Product Categories & Types Tables
+CREATE TABLE IF NOT EXISTS product_categories (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(100) NOT NULL UNIQUE,
+    display_order INTEGER DEFAULT 0,
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS product_types (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    category_id INTEGER REFERENCES product_categories(id) ON DELETE SET NULL,
+    size_type VARCHAR(20) NOT NULL DEFAULT 'standard' CHECK (size_type IN ('numeric', 'standard', 'fancy', 'none')),
+    display_order INTEGER DEFAULT 0,
+    is_active BOOLEAN DEFAULT true,
+    measurement_template_id INTEGER REFERENCES measurement_templates(id) ON DELETE SET NULL,
+    code_prefix VARCHAR(10) DEFAULT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(name, category_id)
+);
+
+-- Owner Drawings Table
+CREATE TABLE IF NOT EXISTS owner_drawings (
+    id SERIAL PRIMARY KEY,
+    amount INTEGER NOT NULL CHECK (amount > 0),
+    description TEXT,
+    drawing_date DATE NOT NULL DEFAULT CURRENT_DATE,
+    recorded_by VARCHAR(100) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Customer Measurement Profiles Table
 CREATE TABLE IF NOT EXISTS customer_measurement_profiles (
     id SERIAL PRIMARY KEY,
@@ -96,4 +141,7 @@ CREATE INDEX IF NOT EXISTS idx_booking_products_product ON booking_products(prod
 CREATE INDEX IF NOT EXISTS idx_cmp_user_id ON customer_measurement_profiles(user_id);
 CREATE INDEX IF NOT EXISTS idx_cmp_user_product_type ON customer_measurement_profiles(user_id, product_type_name);
 CREATE INDEX IF NOT EXISTS idx_cmp_created_at ON customer_measurement_profiles(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_product_types_category_id ON product_types(category_id);
+CREATE INDEX IF NOT EXISTS idx_product_types_measurement_template_id ON product_types(measurement_template_id);
+CREATE INDEX IF NOT EXISTS idx_owner_drawings_date ON owner_drawings(drawing_date);
 

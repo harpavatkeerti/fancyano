@@ -1,4 +1,4 @@
--- Migration 068: Create owner_drawings table
+-- Migration 069: Create owner_drawings table
 -- Owner drawings are capital withdrawals (NOT business expenses).
 -- They debit shop cash but are excluded from P&L calculations.
 

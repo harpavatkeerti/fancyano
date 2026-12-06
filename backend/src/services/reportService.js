@@ -7,6 +7,7 @@
  */
 
 const pool = require('../database/connection');
+const settingsService = require('./settingsService');
 
 class ReportService {
   // ──────────────────────────────────────────────────────────────────────────
@@ -526,6 +527,41 @@ class ReportService {
     };
   }
 
+  /**
+   * Set or update the shop cash ledger opening balance in settings.
+   * @param {Object} params - { amount, setBy }
+   * @returns {Promise<Object>} - Updated or created settings row
+   */
+  async setCashOpeningBalance({ amount, setBy = 'admin' } = {}) {
+    if (amount == null || isNaN(Number(amount))) {
+      const err = new Error('amount is required and must be a number');
+      err.status = 400;
+      throw err;
+    }
+
+    const value = JSON.stringify({
+      amount: Math.round(Number(amount)),
+      set_date: new Date().toISOString().split('T')[0],
+      set_by: setBy || 'admin',
+    });
+
+    const existing = await settingsService.getByKey('cash_opening_balance');
+    if (existing) {
+      return settingsService.update('cash_opening_balance', {
+        setting_value: value,
+        description: 'Opening cash balance for the shop cash ledger',
+      });
+    }
+
+    return settingsService.create({
+      setting_key: 'cash_opening_balance',
+      setting_value: value,
+      setting_type: 'json',
+      description: 'Opening cash balance for the shop cash ledger',
+      category: 'financial',
+    });
+  }
+
   // ──────────────────────────────────────────────────────────────────────────
   // MODULE 2: Rental Collection Report
   // ──────────────────────────────────────────────────────────────────────────
@@ -967,9 +1003,12 @@ class ReportService {
    * @returns {Promise<Array>} - Customer rows
    */
   async getCustomerReport({ limit = 50, start_date, end_date } = {}) {
-    const dateFilter = start_date && end_date
-      ? `AND b.booking_date >= '${start_date}' AND b.booking_date <= '${end_date}'`
-      : '';
+    const params = [limit];
+    let dateFilter = '';
+    if (start_date && end_date) {
+      params.push(start_date, end_date);
+      dateFilter = `AND b.booking_date >= $2::date AND b.booking_date <= $3::date`;
+    }
 
     const query = `
       SELECT 
@@ -995,7 +1034,7 @@ class ReportService {
       LIMIT $1
     `;
 
-    const result = await pool.query(query, [limit]);
+    const result = await pool.query(query, params);
     return result.rows;
   }
 
@@ -1276,9 +1315,11 @@ class ReportService {
     );
     const totalProducts = totalResult.rows[0].total;
 
-    // Date filter for booked_from (pickup date)
-    const dateFilter = start_date && end_date
-      ? `AND bp.booked_from >= '${start_date}' AND bp.booked_from <= '${end_date}'`
+    // Date filter for booked_from (pickup date) — parameterized
+    const hasDateRange = Boolean(start_date && end_date);
+    const rangeParams = hasDateRange ? [start_date, end_date] : [];
+    const dateFilter = hasDateRange
+      ? `AND bp.booked_from >= $1::date AND bp.booked_from <= $2::date`
       : '';
 
     // Booked units = distinct (product_id, size) in active bookings
@@ -1289,7 +1330,7 @@ class ReportService {
       WHERE bp.status NOT IN ('cancelled', 'exchanged', 'discarded')
         AND b.status NOT IN ('cancelled', 'discarded')
         ${dateFilter}
-    `);
+    `, rangeParams);
     const bookedNow = bookedResult.rows[0].booked;
 
     // Sub-category breakdown (size-aware)
@@ -1301,7 +1342,7 @@ class ReportService {
         COUNT(DISTINCT CASE 
           WHEN bp.status NOT IN ('cancelled', 'exchanged', 'discarded')
            AND b.status NOT IN ('cancelled', 'discarded')
-           ${start_date && end_date ? `AND bp.booked_from >= '${start_date}' AND bp.booked_from <= '${end_date}'` : ''}
+           ${dateFilter}
           THEN (bp.product_id, COALESCE(bp.size, ''))
         END)::int AS booked_now
       FROM products p
@@ -1313,17 +1354,34 @@ class ReportService {
       WHERE p.status = 'available'
       GROUP BY COALESCE(pt.name, p.name), COALESCE(pcat.name, 'Other')
       ORDER BY total_products DESC
-    `);
+    `, rangeParams);
 
     // Monthly utilization trend
     // When date range selected, show months within that range; otherwise last 12 months
-    const trendStartDate = start_date || `date_trunc('month', CURRENT_DATE - interval '11 months')`;
-    const trendEndDate = end_date || `date_trunc('month', CURRENT_DATE)`;
+    const trendParams = [];
+    let startExpr = `CURRENT_DATE - interval '11 months'`;
+    if (start_date) {
+      trendParams.push(start_date);
+      startExpr = `$${trendParams.length}::date`;
+    }
+    let endExpr = `CURRENT_DATE`;
+    if (end_date) {
+      trendParams.push(end_date);
+      endExpr = `$${trendParams.length}::date`;
+    }
+    let trendDateFilter = '';
+    if (hasDateRange) {
+      trendParams.push(start_date, end_date);
+      const pFrom = trendParams.length - 1;
+      const pTo = trendParams.length;
+      trendDateFilter = `AND bp.booked_from >= $${pFrom}::date AND bp.booked_from <= $${pTo}::date`;
+    }
+
     const trendResult = await pool.query(`
       WITH months AS (
         SELECT generate_series(
-          date_trunc('month', ${start_date ? `'${start_date}'::date` : `CURRENT_DATE - interval '11 months'`}),
-          date_trunc('month', ${end_date ? `'${end_date}'::date` : `CURRENT_DATE`}),
+          date_trunc('month', ${startExpr}),
+          date_trunc('month', ${endExpr}),
           interval '1 month'
         )::date AS month_start
       )
@@ -1335,12 +1393,12 @@ class ReportService {
       LEFT JOIN booking_products bp ON 
         date_trunc('month', bp.booked_from)::date = m.month_start
         AND bp.status NOT IN ('cancelled', 'exchanged', 'discarded')
-        ${dateFilter}
+        ${trendDateFilter}
       LEFT JOIN bookings b ON bp.booking_id = b.id
         AND b.status NOT IN ('cancelled', 'discarded')
       GROUP BY m.month_start
       ORDER BY m.month_start
-    `);
+    `, trendParams);
 
     return {
       overall: {
@@ -1372,8 +1430,9 @@ class ReportService {
    * @returns {Promise<Object>} - { overview, monthly, top_exchanged, exchange_reasons }
    */
   async getExchangeCancellationAnalytics({ start_date, end_date } = {}) {
-    const dateFilter = start_date && end_date
-      ? `AND b.booking_date >= '${start_date}' AND b.booking_date <= '${end_date}'`
+    const dateParams = start_date && end_date ? [start_date, end_date] : [];
+    const dateFilter = dateParams.length
+      ? `AND b.booking_date >= $1::date AND b.booking_date <= $2::date`
       : '';
 
     // Overview stats
@@ -1388,7 +1447,7 @@ class ReportService {
       FROM bookings b
       LEFT JOIN booking_products bp ON bp.booking_id = b.id
       WHERE 1=1 ${dateFilter}
-    `);
+    `, dateParams);
 
     // Penalty recovery
     const penalties = await pool.query(`
@@ -1398,7 +1457,7 @@ class ReportService {
       FROM booking_exchange_history beh
       JOIN bookings b ON beh.booking_id = b.id
       WHERE 1=1 ${dateFilter}
-    `);
+    `, dateParams);
 
     // Monthly trend
     const monthly = await pool.query(`
@@ -1415,7 +1474,7 @@ class ReportService {
       GROUP BY date_trunc('month', b.booking_date)
       ORDER BY month_start DESC
       LIMIT 12
-    `);
+    `, dateParams);
 
     // Top exchanged products
     const topExchanged = await pool.query(`
@@ -1432,7 +1491,7 @@ class ReportService {
       GROUP BY p.id, p.code, p.name
       ORDER BY exchange_count DESC
       LIMIT 10
-    `);
+    `, dateParams);
 
     // Exchange reasons
     const reasons = await pool.query(`
@@ -1444,7 +1503,7 @@ class ReportService {
       WHERE 1=1 ${dateFilter}
       GROUP BY beh.reason
       ORDER BY count DESC
-    `);
+    `, dateParams);
 
     const ov = overview.rows[0];
     const pen = penalties.rows[0];
@@ -1829,14 +1888,15 @@ class ReportService {
    * @param {number} fy_start_year - The calendar year the fiscal year starts (e.g. 2025 for FY 2025-26)
    */
   async getProfitAndLossMonthly(fy_start_year) {
-    const fyStart = `${fy_start_year}-04-01`;
-    const fyEnd = `${fy_start_year + 1}-03-31`;
+    const fyYear = parseInt(fy_start_year, 10) || new Date().getFullYear();
+    const fyStart = `${fyYear}-04-01`;
+    const fyEnd = `${fyYear + 1}-03-31`;
 
     const query = `
       WITH months AS (
         SELECT generate_series(
-          '${fyStart}'::date,
-          '${fyEnd}'::date,
+          $1::date,
+          $2::date,
           '1 month'::interval
         )::date as month_start
       ),
@@ -1848,14 +1908,14 @@ class ReportService {
                COALESCE(SUM(CASE WHEN pt.type = 'refund' THEN COALESCE((pt.charge_breakdown->>'security_refund')::int, 0) ELSE 0 END), 0)::int as security_refunded
         FROM payment_transactions pt
         JOIN bookings b ON pt.booking_id = b.id AND b.status NOT IN ('cancelled', 'discarded')
-        WHERE pt.transaction_date >= '${fyStart}'::date AND pt.transaction_date < ('${fyEnd}'::date + interval '1 day')
+        WHERE pt.transaction_date >= $1::date AND pt.transaction_date < ($2::date + interval '1 day')
         GROUP BY month
       ),
       exp AS (
         SELECT date_trunc('month', expense_date)::date as month,
                COALESCE(SUM(amount), 0)::int as expenses
         FROM expenses
-        WHERE expense_date >= '${fyStart}' AND expense_date <= '${fyEnd}'
+        WHERE expense_date >= $1::date AND expense_date <= $2::date
           AND approval_status = 'approved'
         GROUP BY month
       ),
@@ -1863,7 +1923,7 @@ class ReportService {
         SELECT date_trunc('month', purchase_date)::date as month,
                COALESCE(SUM(amount), 0)::int as purchases
         FROM purchases
-        WHERE purchase_date >= '${fyStart}' AND purchase_date <= '${fyEnd}'
+        WHERE purchase_date >= $1::date AND purchase_date <= $2::date
         GROUP BY month
       )
       SELECT
@@ -1885,7 +1945,7 @@ class ReportService {
       ORDER BY m.month_start
     `;
 
-    const result = await pool.query(query);
+    const result = await pool.query(query, [fyStart, fyEnd]);
     return result.rows;
   }
 
