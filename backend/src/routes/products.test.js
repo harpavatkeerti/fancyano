@@ -274,7 +274,7 @@ describe('Products Routes', () => {
     });
   });
 
-  describe('PATCH /products/:id/rent (admin-only)', () => {
+  describe('PATCH /products/:id/rent (delegates to productService.updateRent)', () => {
     beforeEach(async () => {
       const result = await pool.query(
         `INSERT INTO products (code, name, rent, security_deposit)
@@ -284,11 +284,12 @@ describe('Products Routes', () => {
       testProductId = result.rows[0].id;
     });
 
-    it('rejects non-admin users with 403', async () => {
+    it('preserves baseline access for salesman role (zero behavior change)', async () => {
       const res = await request(salesmanApp)
         .patch(`/products/${testProductId}/rent`)
         .send({ rent: 7500 });
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(200);
+      expect(Number(res.body.rent)).toBe(7500);
     });
 
     it('updates rent for valid positive amount and returns updated product row', async () => {

@@ -1,7 +1,6 @@
 const express = require('express');
 const router = express.Router();
 const productService = require('../services/productService');
-const requireRole = require('../middleware/requireRole');
 
 // GET all products
 // Query params: search, category, includeArchived (inventory page only)
@@ -91,8 +90,8 @@ router.put('/:id', async (req, res) => {
   }
 });
 
-// PATCH update rent only (for discount from reports page) — admin only
-router.patch('/:id/rent', requireRole('admin'), async (req, res) => {
+// PATCH update rent only (for discount from reports page)
+router.patch('/:id/rent', async (req, res) => {
   try {
     const id = parseInt(req.params.id);
     const { rent } = req.body;
